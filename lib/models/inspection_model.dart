@@ -23,6 +23,32 @@ class SanitationInspection {
     this.status = 'PLANNED',
   });
 
+  SanitationInspection copyWith({
+    String? id,
+    String? premisesName,
+    String? address,
+    double? latitude,
+    double? longitude,
+    DateTime? inspectionDateTime,
+    String? findings,
+    List<String>? photoPaths,
+    String? inspectorId,
+    String? status,
+  }) {
+    return SanitationInspection(
+      id: id ?? this.id,
+      premisesName: premisesName ?? this.premisesName,
+      address: address ?? this.address,
+      latitude: latitude ?? this.latitude,
+      longitude: longitude ?? this.longitude,
+      inspectionDateTime: inspectionDateTime ?? this.inspectionDateTime,
+      findings: findings ?? this.findings,
+      photoPaths: photoPaths ?? List<String>.from(this.photoPaths),
+      inspectorId: inspectorId ?? this.inspectorId,
+      status: status ?? this.status,
+    );
+  }
+
   Map<String, dynamic> toMap() {
     return {
       if (id != null) 'id': id,
@@ -61,9 +87,9 @@ class SanitationInspection {
     final rawPhotos = map['photo_paths'] ?? map['photoPaths'] ?? '';
     List<String> photosList = [];
     if (rawPhotos is String && rawPhotos.isNotEmpty) {
-      photosList = rawPhotos.split(',');
+      photosList = rawPhotos.split(',').where((p) => p.isNotEmpty).toList();
     } else if (rawPhotos is List) {
-      photosList = rawPhotos.map((e) => e.toString()).toList();
+      photosList = rawPhotos.map((e) => e.toString()).where((p) => p.isNotEmpty).toList();
     }
 
     final rawDate = map['inspection_date_time'] ?? map['inspectionDateTime'];

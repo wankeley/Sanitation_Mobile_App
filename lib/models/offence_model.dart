@@ -27,6 +27,36 @@ class Offence {
     this.reportedBy,
   });
 
+  Offence copyWith({
+    String? id,
+    String? violatorName,
+    String? violatorId,
+    String? contactInfo,
+    String? description,
+    DateTime? incidentDateTime,
+    double? latitude,
+    double? longitude,
+    String? photoPath,
+    String? inspectionId,
+    String? status,
+    String? reportedBy,
+  }) {
+    return Offence(
+      id: id ?? this.id,
+      violatorName: violatorName ?? this.violatorName,
+      violatorId: violatorId ?? this.violatorId,
+      contactInfo: contactInfo ?? this.contactInfo,
+      description: description ?? this.description,
+      incidentDateTime: incidentDateTime ?? this.incidentDateTime,
+      latitude: latitude ?? this.latitude,
+      longitude: longitude ?? this.longitude,
+      photoPath: photoPath ?? this.photoPath,
+      inspectionId: inspectionId ?? this.inspectionId,
+      status: status ?? this.status,
+      reportedBy: reportedBy ?? this.reportedBy,
+    );
+  }
+
   Map<String, dynamic> toMap() {
     return {
       if (id != null) 'id': id,

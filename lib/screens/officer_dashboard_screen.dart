@@ -1,21 +1,19 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:percent_indicator/percent_indicator.dart';
-import '../main.dart';
-import '../theme/app_theme.dart';
-import '../services/database_helper.dart';
+import 'package:provider/provider.dart';
 import '../models/app_notification_model.dart';
-import 'offence_report_screen.dart';
+import '../models/inspection_model.dart';
+import '../providers/app_providers.dart';
+import '../services/database_helper.dart';
+import '../theme/app_theme.dart';
+import '../widgets/common_widgets.dart';
 import 'inspection_form_screen.dart';
 import 'my_cases_screen.dart';
+import 'notifications_screen.dart';
+import 'offence_report_screen.dart';
 import 'patrol_area_screen.dart';
 import 'profile_screen.dart';
-import 'login_screen.dart';
-import 'notifications_screen.dart';
-import 'settings_screen.dart';
-import 'help_and_support_screen.dart';
 
 class OfficerDashboardScreen extends StatefulWidget {
   const OfficerDashboardScreen({super.key});
@@ -25,10 +23,12 @@ class OfficerDashboardScreen extends StatefulWidget {
 }
 
 class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
+  int _selectedTab = 0;
   int _inspectionsCompleted = 0;
   int _inspectionsPending = 0;
   int _offencesReported = 0;
   int _totalInspections = 0;
+  List<SanitationInspection> _upcomingInspections = [];
   List<AppNotification> _recentNotifications = [];
   int _unreadNotificationCount = 0;
   bool _isLoading = true;
@@ -40,18 +40,22 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
   }
 
   Future<void> _loadStats() async {
+    if (!mounted) return;
     setState(() => _isLoading = true);
     try {
       final user = Provider.of<UserProvider>(context, listen: false).currentUser;
-      if (user == null) return;
+      final officerId = user?.id ?? '';
+      if (officerId.isEmpty) {
+        if (mounted) setState(() => _isLoading = false);
+        return;
+      }
 
-      final officerId = user.id ?? '';
       final completed = await DatabaseHelper.instance.getCompletedInspectionCount(officerId);
       final pending = await DatabaseHelper.instance.getPendingInspectionCount(officerId);
       final offences = await DatabaseHelper.instance.getOffenceCountByOfficer(officerId);
-      final total = await DatabaseHelper.instance.getInspectionCountByOfficer(officerId);
-      
-      final notifications = await DatabaseHelper.instance.getNotificationsForUser(officerId, limit: 5);
+      final inspections = await DatabaseHelper.instance.getInspectionsByOfficer(officerId);
+      final notifications =
+          await DatabaseHelper.instance.getNotificationsForUser(officerId, limit: 5);
       final unreadCount = await DatabaseHelper.instance.getUnreadNotificationCount(officerId);
 
       if (mounted) {
@@ -59,7 +63,11 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
           _inspectionsCompleted = completed;
           _inspectionsPending = pending;
           _offencesReported = offences;
-          _totalInspections = total;
+          _totalInspections = inspections.length;
+          _upcomingInspections = inspections
+              .where((i) => i.status != 'COMPLETED')
+              .take(3)
+              .toList();
           _recentNotifications = notifications;
           _unreadNotificationCount = unreadCount;
           _isLoading = false;
@@ -70,125 +78,149 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
     }
   }
 
-  double get _performancePercent {
+  double get _completionRate {
     if (_totalInspections == 0) return 0.0;
     return (_inspectionsCompleted / _totalInspections).clamp(0.0, 1.0);
   }
 
   String _timeAgo(DateTime dateTime) {
-    final now = DateTime.now();
-    final diff = now.difference(dateTime);
+    final diff = DateTime.now().difference(dateTime);
+    if (diff.inSeconds < 60) return 'Now';
     if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
     if (diff.inHours < 24) return '${diff.inHours}h ago';
     return '${diff.inDays}d ago';
   }
 
+  void _openNotifications() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const NotificationsScreen()),
+    ).then((_) => _loadStats());
+  }
+
   @override
   Widget build(BuildContext context) {
-    final user = Provider.of<UserProvider>(context).currentUser;
-    final firstName = (user?.fullName ?? 'Officer').split(' ').first;
+    final pages = [
+      _buildHomeTab(context),
+      const MyCasesScreen(embedded: true),
+      const PatrolAreaScreen(embedded: true),
+      const ProfileScreen(embedded: true),
+    ];
 
     return Scaffold(
-      backgroundColor: AppTheme.surfaceColor,
+      body: IndexedStack(index: _selectedTab, children: pages),
+      bottomNavigationBar: Container(
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: AppTheme.border(context), width: 1)),
+        ),
+        child: NavigationBar(
+          selectedIndex: _selectedTab,
+          onDestinationSelected: (index) {
+            setState(() => _selectedTab = index);
+            if (index == 0) _loadStats();
+          },
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.dashboard_outlined),
+              selectedIcon: Icon(Icons.dashboard_rounded),
+              label: 'Home',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.folder_outlined),
+              selectedIcon: Icon(Icons.folder_rounded),
+              label: 'My Cases',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.map_outlined),
+              selectedIcon: Icon(Icons.map_rounded),
+              label: 'Patrol',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.person_outline_rounded),
+              selectedIcon: Icon(Icons.person_rounded),
+              label: 'Profile',
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHomeTab(BuildContext context) {
+    final user = Provider.of<UserProvider>(context).currentUser;
+    final firstName = (user?.fullName ?? 'Officer').split(' ').first;
+    final isDemo = Provider.of<UserProvider>(context).isDemoMode;
+
+    return Scaffold(
       appBar: AppBar(
         title: Row(
           children: [
             Container(
-              padding: const EdgeInsets.all(6),
+              padding: const EdgeInsets.all(7),
               decoration: BoxDecoration(
-                color: AppTheme.primaryColor.withOpacity(0.1),
-                borderRadius: BorderRadius.circular(8),
+                color: AppTheme.primaryColor.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(10),
               ),
-              child: const Icon(Icons.security, color: AppTheme.primaryColor, size: 20),
+              child: const Icon(Icons.shield_outlined, color: AppTheme.primaryColor, size: 19),
             ),
             const SizedBox(width: 10),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'SaniTrack Field Ops',
-                  style: GoogleFonts.inter(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.textPrimary,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'SaniTrack Field Ops',
+                    style: GoogleFonts.inter(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.primaryText(context),
+                    ),
                   ),
-                ),
-                Text(
-                  user?.patrolArea ?? 'Central Patrol Zone',
-                  style: GoogleFonts.inter(
-                    fontSize: 12,
-                    color: AppTheme.textSecondary,
+                  Text(
+                    user?.patrolArea ?? 'Central Patrol Zone',
+                    style: GoogleFonts.inter(
+                      fontSize: 11.5,
+                      color: AppTheme.secondaryText(context),
+                    ),
+                    overflow: TextOverflow.ellipsis,
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ],
         ),
         actions: [
-          Stack(
-            alignment: Alignment.center,
-            children: [
-              IconButton(
-                icon: const Icon(Icons.notifications_none, color: AppTheme.textPrimary),
-                onPressed: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const NotificationsScreen()),
-                  ).then((_) => _loadStats());
-                },
-              ),
-              if (_unreadNotificationCount > 0)
-                Positioned(
-                  right: 8,
-                  top: 8,
-                  child: Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: const BoxDecoration(
-                      color: AppTheme.errorColor,
-                      shape: BoxShape.circle,
-                    ),
-                    constraints: const BoxConstraints(
-                      minWidth: 16,
-                      minHeight: 16,
-                    ),
-                    child: Text(
-                      _unreadNotificationCount > 9 ? '9+' : '$_unreadNotificationCount',
-                      textAlign: TextAlign.center,
-                      style: GoogleFonts.inter(
-                        color: Colors.white,
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
+          IconButton(
+            tooltip: 'Notifications',
+            onPressed: _openNotifications,
+            icon: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                const Icon(Icons.notifications_none_rounded),
+                if (_unreadNotificationCount > 0)
+                  Positioned(
+                    right: -3,
+                    top: -3,
+                    child: Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: const BoxDecoration(
+                        color: AppTheme.errorColor,
+                        shape: BoxShape.circle,
+                      ),
+                      constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+                      child: Text(
+                        _unreadNotificationCount > 9 ? '9+' : '$_unreadNotificationCount',
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.inter(
+                          color: Colors.white,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ],
-          ),
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert, color: AppTheme.textPrimary),
-            onSelected: (value) {
-              if (value == 'logout') {
-                Provider.of<UserProvider>(context, listen: false).logout();
-                Navigator.pushAndRemoveUntil(
-                  context,
-                  MaterialPageRoute(builder: (_) => const LoginScreen()),
-                  (route) => false,
-                );
-              } else if (value == 'profile') {
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const ProfileScreen()));
-              } else if (value == 'settings') {
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
-              } else if (value == 'help') {
-                Navigator.push(context, MaterialPageRoute(builder: (_) => const HelpAndSupportScreen()));
-              }
-            },
-            itemBuilder: (context) => [
-              const PopupMenuItem(value: 'profile', child: Text('Profile')),
-              const PopupMenuItem(value: 'settings', child: Text('Settings')),
-              const PopupMenuItem(value: 'help', child: Text('Help & Support')),
-              const PopupMenuDivider(),
-              const PopupMenuItem(value: 'logout', child: Text('Sign Out')),
-            ],
+              ],
+            ),
           ),
         ],
       ),
@@ -196,17 +228,20 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
         onRefresh: _loadStats,
         color: AppTheme.primaryColor,
         child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // User Greeting Banner
+              const DemoModeBanner(),
+
+              // Greeting Banner
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(20),
+                padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
-                  color: AppTheme.secondaryColor,
-                  borderRadius: BorderRadius.circular(12),
+                  gradient: AppTheme.heroGradient,
+                  borderRadius: BorderRadius.circular(16),
                 ),
                 child: Row(
                   children: [
@@ -222,7 +257,7 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 16),
+                    const SizedBox(width: 14),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -230,14 +265,16 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
                           Text(
                             'Welcome back, $firstName',
                             style: GoogleFonts.inter(
-                              fontSize: 18,
+                              fontSize: 17,
                               fontWeight: FontWeight.w700,
                               color: Colors.white,
                             ),
                           ),
-                          const SizedBox(height: 4),
+                          const SizedBox(height: 3),
                           Text(
-                            'Active Field Officer · Supabase Realtime Sync',
+                            isDemo
+                                ? 'Field Officer · Interactive Demo Mode'
+                                : 'Active Field Officer · Cloud Sync Enabled',
                             style: GoogleFonts.inter(
                               fontSize: 12,
                               color: const Color(0xFF94A3B8),
@@ -251,198 +288,227 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
               ),
 
               const SizedBox(height: 20),
-
-              Text(
-                'Inspection Metrics',
-                style: GoogleFonts.inter(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: AppTheme.textPrimary,
-                ),
-              ),
+              const SectionHeader(title: 'Inspection Metrics'),
               const SizedBox(height: 12),
 
-              _isLoading
-                  ? const SizedBox(
-                      height: 140,
-                      child: Center(
-                        child: CircularProgressIndicator(color: AppTheme.primaryColor),
-                      ),
-                    )
-                  : GridView.count(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      crossAxisCount: 2,
-                      crossAxisSpacing: 12,
-                      mainAxisSpacing: 12,
-                      childAspectRatio: 1.4,
-                      children: [
-                        _buildMetricCard('Completed', '$_inspectionsCompleted', Icons.check_circle_outline, AppTheme.successColor),
-                        _buildMetricCard('Pending', '$_inspectionsPending', Icons.schedule, AppTheme.warningColor),
-                        _buildMetricCard('Offences', '$_offencesReported', Icons.warning_amber_rounded, AppTheme.errorColor),
-                        _buildMetricCard('Total Assigned', '$_totalInspections', Icons.assignment_outlined, AppTheme.infoColor),
-                      ],
-                    ),
-
-              const SizedBox(height: 24),
-
-              // Completion Progress Bar
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppTheme.borderColor),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              if (_isLoading)
+                const SizedBox(
+                  height: 150,
+                  child: Center(
+                    child: CircularProgressIndicator(color: AppTheme.primaryColor),
+                  ),
+                )
+              else ...[
+                GridView.count(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  crossAxisCount: 2,
+                  crossAxisSpacing: 12,
+                  mainAxisSpacing: 12,
+                  childAspectRatio: 1.45,
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'Overall Completion Rate',
-                          style: GoogleFonts.inter(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: AppTheme.textPrimary,
-                          ),
-                        ),
-                        Text(
-                          '${(_performancePercent * 100).toInt()}%',
-                          style: GoogleFonts.inter(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.primaryColor,
-                          ),
-                        ),
-                      ],
+                    MetricCard(
+                      title: 'Completed',
+                      value: '$_inspectionsCompleted',
+                      icon: Icons.check_circle_outline_rounded,
+                      color: AppTheme.successColor,
                     ),
-                    const SizedBox(height: 10),
-                    LinearPercentIndicator(
-                      padding: EdgeInsets.zero,
-                      lineHeight: 8,
-                      percent: _performancePercent,
-                      backgroundColor: const Color(0xFFF1F5F9),
-                      progressColor: AppTheme.primaryColor,
-                      barRadius: const Radius.circular(4),
+                    MetricCard(
+                      title: 'Active / Planned',
+                      value: '$_inspectionsPending',
+                      icon: Icons.schedule_rounded,
+                      color: AppTheme.warningColor,
+                      onTap: () => setState(() => _selectedTab = 2),
+                    ),
+                    MetricCard(
+                      title: 'Offences Filed',
+                      value: '$_offencesReported',
+                      icon: Icons.warning_amber_rounded,
+                      color: AppTheme.errorColor,
+                      onTap: () => setState(() => _selectedTab = 1),
+                    ),
+                    MetricCard(
+                      title: 'Total Assigned',
+                      value: '$_totalInspections',
+                      icon: Icons.assignment_outlined,
+                      color: AppTheme.infoColor,
                     ),
                   ],
                 ),
-              ),
 
-              const SizedBox(height: 24),
+                const SizedBox(height: 14),
 
-              Text(
-                'Quick Operations',
-                style: GoogleFonts.inter(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: AppTheme.textPrimary,
+                // Completion rate card
+                AppCard(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Completion Rate',
+                            style: GoogleFonts.inter(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.primaryText(context),
+                            ),
+                          ),
+                          Text(
+                            '${(_completionRate * 100).round()}%',
+                            style: GoogleFonts.inter(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.primaryColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      LinearPercentIndicator(
+                        padding: EdgeInsets.zero,
+                        lineHeight: 8,
+                        percent: _completionRate,
+                        backgroundColor: AppTheme.subtleBg(context),
+                        progressColor: AppTheme.primaryColor,
+                        barRadius: const Radius.circular(4),
+                        animation: true,
+                      ),
+                    ],
+                  ),
                 ),
-              ),
+              ],
+
+              const SizedBox(height: 22),
+              const SectionHeader(title: 'Quick Actions'),
               const SizedBox(height: 12),
 
-              GridView.count(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                crossAxisCount: 2,
-                crossAxisSpacing: 12,
-                mainAxisSpacing: 12,
-                childAspectRatio: 1.3,
+              Row(
                 children: [
-                  _buildActionCard(
-                    context,
-                    'Report Offence',
-                    Icons.report_problem_outlined,
-                    AppTheme.errorColor,
-                    () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => const OffenceReportScreen()),
-                      ).then((_) => _loadStats());
-                    },
+                  Expanded(
+                    child: _buildActionButton(
+                      context,
+                      title: 'Report Offence',
+                      subtitle: 'Log violation',
+                      icon: Icons.report_problem_outlined,
+                      color: AppTheme.errorColor,
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const OffenceReportScreen()),
+                        ).then((_) => _loadStats());
+                      },
+                    ),
                   ),
-                  _buildActionCard(
-                    context,
-                    'New Inspection',
-                    Icons.add_task,
-                    AppTheme.primaryColor,
-                    () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => const InspectionFormScreen()),
-                      ).then((_) => _loadStats());
-                    },
-                  ),
-                  _buildActionCard(
-                    context,
-                    'My Cases',
-                    Icons.folder_outlined,
-                    AppTheme.infoColor,
-                    () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => const MyCasesScreen()),
-                      ).then((_) => _loadStats());
-                    },
-                  ),
-                  _buildActionCard(
-                    context,
-                    'Patrol Area Map',
-                    Icons.map_outlined,
-                    AppTheme.secondaryColor,
-                    () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => const PatrolAreaScreen()),
-                      );
-                    },
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _buildActionButton(
+                      context,
+                      title: 'New Inspection',
+                      subtitle: 'Site check',
+                      icon: Icons.add_task_rounded,
+                      color: AppTheme.primaryColor,
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const InspectionFormScreen()),
+                        ).then((_) => _loadStats());
+                      },
+                    ),
                   ),
                 ],
               ),
 
-              const SizedBox(height: 24),
+              if (_upcomingInspections.isNotEmpty) ...[
+                const SizedBox(height: 24),
+                SectionHeader(
+                  title: 'Assigned Inspections',
+                  actionLabel: 'View Map',
+                  onAction: () => setState(() => _selectedTab = 2),
+                ),
+                const SizedBox(height: 10),
+                ..._upcomingInspections.map((inspection) {
+                  return AppCard(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    padding: const EdgeInsets.all(14),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => InspectionFormScreen(existingInspection: inspection),
+                        ),
+                      ).then((_) => _loadStats());
+                    },
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(9),
+                          decoration: BoxDecoration(
+                            color: AppTheme.statusColor(inspection.status).withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(
+                            AppTheme.statusIcon(inspection.status),
+                            color: AppTheme.statusColor(inspection.status),
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                inspection.premisesName,
+                                style: GoogleFonts.inter(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.primaryText(context),
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                inspection.address,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.inter(
+                                  fontSize: 12,
+                                  color: AppTheme.secondaryText(context),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        StatusBadge(status: inspection.status, compact: true),
+                      ],
+                    ),
+                  );
+                }),
+              ],
 
               if (_recentNotifications.isNotEmpty) ...[
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'Recent Activity Notifications',
-                      style: GoogleFonts.inter(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.textPrimary,
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => const NotificationsScreen()),
-                        ).then((_) => _loadStats());
-                      },
-                      child: const Text('View All'),
-                    ),
-                  ],
+                const SizedBox(height: 22),
+                SectionHeader(
+                  title: 'Recent Activity',
+                  actionLabel: 'View All',
+                  onAction: _openNotifications,
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 ..._recentNotifications.take(3).map((n) {
-                  return Container(
+                  return AppCard(
                     margin: const EdgeInsets.only(bottom: 8),
                     padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: AppTheme.borderColor),
-                    ),
+                    onTap: _openNotifications,
                     child: Row(
                       children: [
                         Icon(
-                          Icons.notifications_active_outlined,
+                          n.isRead
+                              ? Icons.notifications_none_rounded
+                              : Icons.notifications_active_outlined,
                           size: 20,
-                          color: n.isRead ? AppTheme.textMuted : AppTheme.primaryColor,
+                          color: n.isRead ? AppTheme.mutedText(context) : AppTheme.primaryColor,
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -453,8 +519,8 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
                                 n.title,
                                 style: GoogleFonts.inter(
                                   fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppTheme.textPrimary,
+                                  fontWeight: n.isRead ? FontWeight.w500 : FontWeight.w700,
+                                  color: AppTheme.primaryText(context),
                                 ),
                               ),
                               Text(
@@ -463,21 +529,27 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
                                 overflow: TextOverflow.ellipsis,
                                 style: GoogleFonts.inter(
                                   fontSize: 12,
-                                  color: AppTheme.textSecondary,
+                                  color: AppTheme.secondaryText(context),
                                 ),
                               ),
                             ],
                           ),
                         ),
+                        const SizedBox(width: 8),
                         Text(
                           _timeAgo(n.createdAt),
-                          style: GoogleFonts.inter(fontSize: 11, color: AppTheme.textMuted),
+                          style: GoogleFonts.inter(
+                            fontSize: 11,
+                            color: AppTheme.mutedText(context),
+                          ),
                         ),
                       ],
                     ),
                   );
                 }),
               ],
+
+              const SizedBox(height: 12),
             ],
           ),
         ),
@@ -485,80 +557,51 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
     );
   }
 
-  Widget _buildMetricCard(String title, String value, IconData icon, Color color) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.borderColor),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+  Widget _buildActionButton(
+    BuildContext context, {
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return AppCard(
+      onTap: onTap,
+      padding: const EdgeInsets.all(16),
+      child: Row(
         children: [
-          Icon(icon, color: color, size: 22),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                value,
-                style: GoogleFonts.inter(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  color: AppTheme.textPrimary,
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: Icon(icon, color: color, size: 22),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: GoogleFonts.inter(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.primaryText(context),
+                  ),
                 ),
-              ),
-              Text(
-                title,
-                style: GoogleFonts.inter(
-                  fontSize: 12,
-                  color: AppTheme.textSecondary,
+                Text(
+                  subtitle,
+                  style: GoogleFonts.inter(
+                    fontSize: 11.5,
+                    color: AppTheme.secondaryText(context),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildActionCard(
-    BuildContext context,
-    String title,
-    IconData icon,
-    Color color,
-    VoidCallback onTap,
-  ) {
-    return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: AppTheme.borderColor),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, color: color, size: 28),
-              const SizedBox(height: 8),
-              Text(
-                title,
-                textAlign: TextAlign.center,
-                style: GoogleFonts.inter(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.textPrimary,
-                ),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }

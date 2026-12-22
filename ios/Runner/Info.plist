@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Sanitrack</string>
+	<string>SaniTrack</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -24,8 +24,26 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>tel</string>
+		<string>sms</string>
+		<string>mailto</string>
+		<string>https</string>
+		<string>http</string>
+	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>SaniTrack requires camera access to capture photo evidence during sanitation inspections and offence reports.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>SaniTrack uses your location to geo-tag sanitation inspections and violation hotspots.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>SaniTrack saves inspection evidence and generated reports to your photo library when requested.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>SaniTrack requires photo library access to attach supporting photos to inspection and offence reports.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

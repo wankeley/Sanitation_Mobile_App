@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:flutter_animate/flutter_animate.dart';
-import '../theme/app_theme.dart';
-import '../main.dart';
 import 'package:provider/provider.dart';
-import 'login_screen.dart';
+import '../models/user_model.dart';
+import '../providers/app_providers.dart';
+import '../services/database_helper.dart';
+import '../theme/app_theme.dart';
+import '../widgets/common_widgets.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -14,535 +15,420 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  bool _notificationsEnabled = true;
-  bool _darkMode = false;
-  bool _biometricAuth = false;
+  void _showPasswordDialog() {
+    final formKey = GlobalKey<FormState>();
+    final newPasswordController = TextEditingController();
+    final confirmPasswordController = TextEditingController();
+    bool isSaving = false;
+    bool obscureNew = true;
 
-  @override
-  Widget build(BuildContext context) {
-    final user = Provider.of<UserProvider>(context).currentUser;
-
-    return Scaffold(
-      backgroundColor: const Color(0xFFF0F4F8),
-      appBar: AppBar(
-        title: Text(
-          'Settings',
-          style: GoogleFonts.poppins(fontWeight: FontWeight.w700),
-        ),
-        backgroundColor: AppTheme.primaryColor,
-        elevation: 0,
-        foregroundColor: Colors.white,
-      ),
-      body: SingleChildScrollView(
-        child: Column(
-          children: [
-            // User Profile Section
-            Container(
-              decoration: BoxDecoration(
-                gradient: AppTheme.primaryGradient,
-              ),
-              padding: const EdgeInsets.all(24),
-              child: Center(
-                child: Column(
-                  children: [
-                    CircleAvatar(
-                      radius: 50,
-                      backgroundColor: Colors.white.withOpacity(0.2),
-                      child: Text(
-                        (user?.fullName.isNotEmpty ?? false)
-                            ? user!.fullName.substring(0, 1).toUpperCase()
-                            : 'U',
-                        style: GoogleFonts.poppins(
-                          fontSize: 32,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
-                        ),
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Change Password'),
+          content: Form(
+            key: formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: newPasswordController,
+                  obscureText: obscureNew,
+                  decoration: InputDecoration(
+                    labelText: 'New Password',
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    suffixIcon: IconButton(
+                      icon: Icon(
+                        obscureNew ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                        size: 20,
                       ),
+                      onPressed: () => setDialogState(() => obscureNew = !obscureNew),
                     ),
-                    const SizedBox(height: 16),
-                    Text(
-                      user?.fullName ?? 'User',
-                      style: GoogleFonts.poppins(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      user?.email ?? 'user@sanitrack.com',
-                      style: GoogleFonts.poppins(
-                        fontSize: 13,
-                        color: Colors.white70,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.2),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        user?.role.toString().split('.').last ?? 'Officer',
-                        style: GoogleFonts.poppins(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
+                  validator: (v) {
+                    if (v == null || v.isEmpty) return 'Enter a new password';
+                    if (v.length < 6) return 'Minimum 6 characters';
+                    return null;
+                  },
                 ),
-              ),
-            ).animate().fadeIn(duration: 600.ms),
-
-            const SizedBox(height: 24),
-
-            // Settings Groups
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Notification Settings
-                  Text(
-                    'Notifications',
-                    style: GoogleFonts.poppins(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.darkSurface,
-                    ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: confirmPasswordController,
+                  obscureText: obscureNew,
+                  decoration: const InputDecoration(
+                    labelText: 'Confirm Password',
+                    prefixIcon: Icon(Icons.lock_outline),
                   ),
-                  const SizedBox(height: 12),
-                  _buildSettingsTile(
-                    icon: Icons.notifications_active,
-                    title: 'Enable Notifications',
-                    subtitle: 'Receive app notifications',
-                    value: _notificationsEnabled,
-                    onChanged: (value) {
-                      setState(() => _notificationsEnabled = value);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            'Notifications ${value ? 'enabled' : 'disabled'}',
-                          ),
-                          backgroundColor: AppTheme.successColor,
-                          behavior: SnackBarBehavior.floating,
-                        ),
-                      );
+                  validator: (v) {
+                    if (v != newPasswordController.text) return 'Passwords do not match';
+                    return null;
+                  },
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: isSaving ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: isSaving
+                  ? null
+                  : () async {
+                      if (!formKey.currentState!.validate()) return;
+                      setDialogState(() => isSaving = true);
+                      try {
+                        await DatabaseHelper.instance
+                            .updatePassword(newPasswordController.text);
+                        if (ctx.mounted) {
+                          Navigator.pop(ctx);
+                        }
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                DatabaseHelper.instance.isDemoMode
+                                    ? 'Demo mode: password change simulated.'
+                                    : 'Password updated successfully.',
+                              ),
+                              backgroundColor: AppTheme.successColor,
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        if (ctx.mounted) {
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(
+                              content: Text(e.toString().replaceAll('Exception: ', '')),
+                              backgroundColor: AppTheme.errorColor,
+                            ),
+                          );
+                        }
+                      } finally {
+                        if (ctx.mounted) setDialogState(() => isSaving = false);
+                      }
                     },
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Security Settings
-                  Text(
-                    'Security & Privacy',
-                    style: GoogleFonts.poppins(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.darkSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  _buildSettingsTile(
-                    icon: Icons.fingerprint,
-                    title: 'Biometric Authentication',
-                    subtitle: 'Use fingerprint to login',
-                    value: _biometricAuth,
-                    onChanged: (value) {
-                      setState(() => _biometricAuth = value);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            'Biometric auth ${value ? 'enabled' : 'disabled'}',
-                          ),
-                          backgroundColor: AppTheme.successColor,
-                          behavior: SnackBarBehavior.floating,
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  _buildSimpleSettingsTile(
-                    icon: Icons.lock,
-                    title: 'Change Password',
-                    subtitle: 'Update your password',
-                    onTap: () => _showPasswordDialog(),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Appearance Settings
-                  Text(
-                    'Appearance',
-                    style: GoogleFonts.poppins(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.darkSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  _buildSettingsTile(
-                    icon: Icons.dark_mode,
-                    title: 'Dark Mode',
-                    subtitle: 'Enable dark theme',
-                    value: _darkMode,
-                    onChanged: (value) {
-                      setState(() => _darkMode = value);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            'Dark mode ${value ? 'enabled' : 'disabled'}',
-                          ),
-                          backgroundColor: AppTheme.successColor,
-                          behavior: SnackBarBehavior.floating,
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 24),
-
-                  // About & Support
-                  Text(
-                    'About',
-                    style: GoogleFonts.poppins(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.darkSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  _buildSimpleSettingsTile(
-                    icon: Icons.info_outline,
-                    title: 'App Version',
-                    subtitle: 'SaniTrack v1.0.0',
-                  ),
-                  const SizedBox(height: 12),
-                  _buildSimpleSettingsTile(
-                    icon: Icons.privacy_tip,
-                    title: 'Privacy Policy',
-                    subtitle: 'View our privacy policy',
-                    onTap: () => _showPrivacyPolicy(),
-                  ),
-                  const SizedBox(height: 12),
-                  _buildSimpleSettingsTile(
-                    icon: Icons.description,
-                    title: 'Terms of Service',
-                    subtitle: 'View terms and conditions',
-                    onTap: () => _showTermsOfService(),
-                  ),
-                  const SizedBox(height: 24),
-
-                  // Logout Button
-                  SizedBox(
-                    width: double.infinity,
-                    height: 56,
-                    child: ElevatedButton.icon(
-                      onPressed: () => _showLogoutDialog(),
-                      icon: const Icon(Icons.logout),
-                      label: Text(
-                        'Logout',
-                        style: GoogleFonts.poppins(fontWeight: FontWeight.w700),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.errorColor,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                ],
-              ),
+              child: isSaving
+                  ? const SizedBox(
+                      height: 16,
+                      width: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Text('Update'),
             ),
           ],
         ),
       ),
+    ).whenComplete(() {
+      newPasswordController.dispose();
+      confirmPasswordController.dispose();
+    });
+  }
+
+  void _showLegalDialog(String title, String content) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: SingleChildScrollView(
+          child: Text(
+            content,
+            style: GoogleFonts.inter(
+              fontSize: 13,
+              height: 1.5,
+              color: AppTheme.secondaryText(ctx),
+            ),
+          ),
+        ),
+        actions: [
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _buildSettingsTile({
+  void _confirmLogout() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Sign Out'),
+        content: const Text('Are you sure you want to sign out of SaniTrack?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await Provider.of<UserProvider>(context, listen: false).logout();
+              if (mounted) {
+                Navigator.of(context).popUntil((route) => route.isFirst);
+              }
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.errorColor,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Sign Out'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = Provider.of<UserProvider>(context).currentUser;
+    final settings = Provider.of<SettingsProvider>(context);
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Settings')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          // User summary card
+          AppCard(
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 24,
+                  backgroundColor: AppTheme.primaryColor.withValues(alpha: 0.14),
+                  child: Text(
+                    (user?.fullName.isNotEmpty ?? false)
+                        ? user!.fullName[0].toUpperCase()
+                        : 'U',
+                    style: GoogleFonts.inter(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.primaryColor,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        user?.fullName ?? 'User',
+                        style: GoogleFonts.inter(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.primaryText(context),
+                        ),
+                      ),
+                      Text(
+                        '${user?.email ?? ''} · ${user?.role.displayName ?? ''}',
+                        style: GoogleFonts.inter(
+                          fontSize: 12,
+                          color: AppTheme.secondaryText(context),
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 22),
+          const SectionHeader(title: 'Notifications'),
+          const SizedBox(height: 10),
+          _buildSwitchTile(
+            context,
+            icon: Icons.notifications_active_outlined,
+            title: 'In-App Notifications',
+            subtitle: 'Receive alerts for inspections and case decisions',
+            value: settings.notificationsEnabled,
+            onChanged: settings.setNotificationsEnabled,
+          ),
+
+          const SizedBox(height: 22),
+          const SectionHeader(title: 'Appearance'),
+          const SizedBox(height: 10),
+          _buildSwitchTile(
+            context,
+            icon: Icons.dark_mode_outlined,
+            title: 'Dark Mode',
+            subtitle: 'Switch between light and dark interface themes',
+            value: settings.isDarkMode,
+            onChanged: settings.toggleDarkMode,
+          ),
+
+          const SizedBox(height: 22),
+          const SectionHeader(title: 'Security'),
+          const SizedBox(height: 10),
+          _buildActionTile(
+            context,
+            icon: Icons.lock_outline_rounded,
+            title: 'Change Password',
+            subtitle: 'Update your account password',
+            onTap: _showPasswordDialog,
+          ),
+
+          const SizedBox(height: 22),
+          const SectionHeader(title: 'About'),
+          const SizedBox(height: 10),
+          _buildActionTile(
+            context,
+            icon: Icons.info_outline_rounded,
+            title: 'App Version',
+            subtitle: 'SaniTrack v1.0.0',
+          ),
+          _buildActionTile(
+            context,
+            icon: Icons.privacy_tip_outlined,
+            title: 'Privacy Policy',
+            subtitle: 'How SaniTrack handles your data',
+            onTap: () => _showLegalDialog(
+              'Privacy Policy',
+              'SaniTrack collects only the information needed to conduct sanitation inspections, '
+                  'document violations, and coordinate field teams.\n\n'
+                  '1. Location data is used exclusively to geo-tag inspections and incident spots.\n'
+                  '2. Camera and photo library access is requested only when attaching photo evidence.\n'
+                  '3. Data is not sold or shared with unauthorized third parties.',
+            ),
+          ),
+          _buildActionTile(
+            context,
+            icon: Icons.description_outlined,
+            title: 'Terms of Service',
+            subtitle: 'Operational terms and responsibilities',
+            onTap: () => _showLegalDialog(
+              'Terms of Service',
+              'By using SaniTrack, authorized officers and supervisors agree to:\n\n'
+                  '1. Maintain confidentiality of login credentials.\n'
+                  '2. Record accurate, factual inspection findings and offence details.\n'
+                  '3. Use the platform solely for legitimate sanitation compliance duties.',
+            ),
+          ),
+
+          const SizedBox(height: 20),
+          SizedBox(
+            width: double.infinity,
+            height: 50,
+            child: ElevatedButton.icon(
+              onPressed: _confirmLogout,
+              icon: const Icon(Icons.logout_rounded, size: 20),
+              label: const Text('Sign Out'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.errorColor,
+                foregroundColor: Colors.white,
+              ),
+            ),
+          ),
+          const SizedBox(height: 24),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSwitchTile(
+    BuildContext context, {
     required IconData icon,
     required String title,
     required String subtitle,
     required bool value,
     required ValueChanged<bool> onChanged,
   }) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE0E0E0), width: 1),
-      ),
+    return AppCard(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       child: Row(
         children: [
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(9),
             decoration: BoxDecoration(
-              color: AppTheme.primaryColor.withOpacity(0.1),
+              color: AppTheme.primaryColor.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Icon(icon, color: AppTheme.primaryColor, size: 24),
+            child: Icon(icon, color: AppTheme.primaryColor, size: 20),
           ),
-          const SizedBox(width: 16),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   title,
-                  style: GoogleFonts.poppins(
+                  style: GoogleFonts.inter(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
-                    color: AppTheme.darkSurface,
+                    color: AppTheme.primaryText(context),
                   ),
                 ),
-                const SizedBox(height: 4),
                 Text(
                   subtitle,
-                  style: GoogleFonts.poppins(
+                  style: GoogleFonts.inter(
                     fontSize: 12,
-                    color: Colors.grey[600],
+                    color: AppTheme.secondaryText(context),
                   ),
                 ),
               ],
             ),
           ),
-          Switch(
+          Switch.adaptive(
             value: value,
             onChanged: onChanged,
-            activeColor: AppTheme.primaryColor,
+            activeTrackColor: AppTheme.primaryColor,
           ),
         ],
       ),
     );
   }
 
-  Widget _buildSimpleSettingsTile({
+  Widget _buildActionTile(
+    BuildContext context, {
     required IconData icon,
     required String title,
     required String subtitle,
     VoidCallback? onTap,
   }) {
-    return GestureDetector(
+    return AppCard(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: const Color(0xFFE0E0E0), width: 1),
-        ),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppTheme.primaryColor.withOpacity(0.1),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(icon, color: AppTheme.primaryColor, size: 24),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(
+              color: AppTheme.primaryColor.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(10),
             ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: GoogleFonts.poppins(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: AppTheme.darkSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    subtitle,
-                    style: GoogleFonts.poppins(
-                      fontSize: 12,
-                      color: Colors.grey[600],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (onTap != null)
-              Icon(Icons.arrow_forward_ios, size: 16, color: Colors.grey[400]),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showPasswordDialog() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(
-          'Change Password',
-          style: GoogleFonts.poppins(fontWeight: FontWeight.w700),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              decoration: InputDecoration(
-                labelText: 'Current Password',
-                prefixIcon: const Icon(Icons.lock_outline),
-              ),
-              obscureText: true,
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              decoration: InputDecoration(
-                labelText: 'New Password',
-                prefixIcon: const Icon(Icons.lock_outline),
-              ),
-              obscureText: true,
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              decoration: InputDecoration(
-                labelText: 'Confirm Password',
-                prefixIcon: const Icon(Icons.lock_outline),
-              ),
-              obscureText: true,
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+            child: Icon(icon, color: AppTheme.primaryColor, size: 20),
           ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(context);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: const Text('Password updated successfully'),
-                  backgroundColor: AppTheme.successColor,
-                  behavior: SnackBarBehavior.floating,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: GoogleFonts.inter(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.primaryText(context),
+                  ),
                 ),
-              );
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.primaryColor,
+                Text(
+                  subtitle,
+                  style: GoogleFonts.inter(
+                    fontSize: 12,
+                    color: AppTheme.secondaryText(context),
+                  ),
+                ),
+              ],
             ),
-            child: const Text('Update'),
           ),
-        ],
-      ),
-    );
-  }
-
-  void _showPrivacyPolicy() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(
-          'Privacy Policy',
-          style: GoogleFonts.poppins(fontWeight: FontWeight.w700),
-        ),
-        content: SingleChildScrollView(
-          child: Text(
-            'SaniTrack Privacy Policy\n\n'
-            'We are committed to protecting your privacy. This policy outlines how we collect, use, and protect your personal information.\n\n'
-            '1. Information Collection\n'
-            'We collect information you provide directly to us when using the app.\n\n'
-            '2. Information Usage\n'
-            'We use your information to provide and improve our services.\n\n'
-            '3. Data Protection\n'
-            'We implement security measures to protect your data.\n\n'
-            '4. Third-Party Sharing\n'
-            'We do not share your data with third parties without consent.',
-            style: GoogleFonts.poppins(fontSize: 13),
-          ),
-        ),
-        actions: [
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.primaryColor,
-            ),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showTermsOfService() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(
-          'Terms of Service',
-          style: GoogleFonts.poppins(fontWeight: FontWeight.w700),
-        ),
-        content: SingleChildScrollView(
-          child: Text(
-            'SaniTrack Terms of Service\n\n'
-            '1. Acceptance of Terms\n'
-            'By using SaniTrack, you agree to these terms.\n\n'
-            '2. User Responsibilities\n'
-            'You are responsible for maintaining the confidentiality of your account.\n\n'
-            '3. Acceptable Use\n'
-            'You agree not to use the app for unlawful purposes.\n\n'
-            '4. Limitation of Liability\n'
-            'We are not liable for indirect or consequential damages.\n\n'
-            '5. Changes to Terms\n'
-            'We may update these terms at any time.',
-            style: GoogleFonts.poppins(fontSize: 13),
-          ),
-        ),
-        actions: [
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.primaryColor,
-            ),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showLogoutDialog() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(
-          'Logout',
-          style: GoogleFonts.poppins(fontWeight: FontWeight.w700),
-        ),
-        content: Text(
-          'Are you sure you want to logout?',
-          style: GoogleFonts.poppins(),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Provider.of<UserProvider>(context, listen: false).logout();
-              Navigator.of(context).pushAndRemoveUntil(
-                MaterialPageRoute(builder: (_) => const LoginScreen()),
-                (route) => false,
-              );
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.errorColor,
-            ),
-            child: const Text('Logout'),
-          ),
+          if (onTap != null)
+            Icon(Icons.chevron_right_rounded, size: 20, color: AppTheme.mutedText(context)),
         ],
       ),
     );

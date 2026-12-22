@@ -1,15 +1,17 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:intl/intl.dart';
-import 'dart:io';
-import '../models/offence_model.dart';
 import '../models/app_notification_model.dart';
+import '../models/offence_model.dart';
 import '../services/database_helper.dart';
 import '../theme/app_theme.dart';
+import '../widgets/common_widgets.dart';
 
 class PendingApprovalsScreen extends StatefulWidget {
-  const PendingApprovalsScreen({super.key});
+  final bool embedded;
+
+  const PendingApprovalsScreen({super.key, this.embedded = false});
 
   @override
   State<PendingApprovalsScreen> createState() => _PendingApprovalsScreenState();
@@ -18,7 +20,7 @@ class PendingApprovalsScreen extends StatefulWidget {
 class _PendingApprovalsScreenState extends State<PendingApprovalsScreen> {
   List<Offence> _cases = [];
   bool _isLoading = true;
-  String _filterStatus = 'ALL';
+  String _filterStatus = 'PENDING';
 
   @override
   void initState() {
@@ -36,7 +38,7 @@ class _PendingApprovalsScreenState extends State<PendingApprovalsScreen> {
           _isLoading = false;
         });
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) setState(() => _isLoading = false);
     }
   }
@@ -46,86 +48,51 @@ class _PendingApprovalsScreenState extends State<PendingApprovalsScreen> {
     return _cases.where((c) => c.status == _filterStatus).toList();
   }
 
-  int _countByStatus(String status) {
-    return _cases.where((c) => c.status == status).length;
-  }
+  int _countByStatus(String status) => _cases.where((c) => c.status == status).length;
 
-  Color _getStatusColor(String status) {
+  String _notificationTypeForStatus(String status) {
     switch (status) {
       case 'APPROVED':
-        return const Color(0xFF43A047);
+        return 'case_approved';
       case 'REJECTED':
-        return AppTheme.errorColor;
+        return 'case_rejected';
       case 'COURT_REFERRAL':
-        return const Color(0xFF7B1FA2);
+        return 'court_referral';
       default:
-        return const Color(0xFFFF9800);
-    }
-  }
-
-  IconData _getStatusIcon(String status) {
-    switch (status) {
-      case 'APPROVED':
-        return Icons.check_circle_rounded;
-      case 'REJECTED':
-        return Icons.cancel_rounded;
-      case 'COURT_REFERRAL':
-        return Icons.gavel_rounded;
-      default:
-        return Icons.hourglass_top_rounded;
-    }
-  }
-
-  String _statusLabel(String status) {
-    switch (status) {
-      case 'COURT_REFERRAL':
-        return 'Court';
-      default:
-        return status[0] + status.substring(1).toLowerCase();
+        return 'status_changed';
     }
   }
 
   Future<void> _updateStatus(Offence offence, String newStatus) async {
     try {
-      if (offence.id != null) {
-        await DatabaseHelper.instance.updateOffenceStatus(offence.id!, newStatus);
+      if (offence.id == null) {
+        throw Exception('Invalid case ID.');
       }
 
-      // Notify the reporting officer
-      if (offence.reportedBy != null) {
-        final notification = AppNotification(
-          forUserId: offence.reportedBy!,
-          title: 'Case ${_statusLabel(newStatus)}',
-          message:
-              'Your case against ${offence.violatorName} has been ${newStatus.toLowerCase()}.',
-          type: 'case_update',
-          createdAt: DateTime.now(),
+      await DatabaseHelper.instance.updateOffenceStatus(offence.id!, newStatus);
+
+      if (offence.reportedBy != null && offence.reportedBy!.isNotEmpty) {
+        await DatabaseHelper.instance.insertNotification(
+          AppNotification(
+            forUserId: offence.reportedBy!,
+            title: 'Case ${AppTheme.statusLabel(newStatus)}',
+            message:
+                'Your report against ${offence.violatorName} is now ${AppTheme.statusLabel(newStatus).toLowerCase()}.',
+            type: _notificationTypeForStatus(newStatus),
+            relatedId: offence.id,
+          ),
         );
-        await DatabaseHelper.instance.insertNotification(notification);
       }
 
-      _loadCases();
+      await _loadCases();
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Row(
-              children: [
-                Icon(_getStatusIcon(newStatus),
-                    color: Colors.white, size: 18),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Case ${_statusLabel(newStatus).toLowerCase()} successfully',
-                    style: GoogleFonts.poppins(fontWeight: FontWeight.w500),
-                  ),
-                ),
-              ],
+            content: Text(
+              'Case marked ${AppTheme.statusLabel(newStatus).toLowerCase()}.',
             ),
-            backgroundColor: _getStatusColor(newStatus),
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14)),
+            backgroundColor: AppTheme.statusColor(newStatus),
           ),
         );
       }
@@ -133,837 +100,134 @@ class _PendingApprovalsScreenState extends State<PendingApprovalsScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Error: $e'),
+            content: Text('Error updating case: $e'),
             backgroundColor: AppTheme.errorColor,
-            behavior: SnackBarBehavior.floating,
           ),
         );
       }
     }
   }
 
-  void _showActionDialog(Offence offence) {
+  void _showReviewSheet(Offence offence) {
+    final hasPhoto = offence.photoPath != null &&
+        offence.photoPath!.isNotEmpty &&
+        File(offence.photoPath!).existsSync();
+
     showModalBottomSheet(
       context: context,
-      backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (_) => Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        padding: const EdgeInsets.all(24),
-        child: SafeArea(
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+        child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Drag handle
-              Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade300,
-                  borderRadius: BorderRadius.circular(2),
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppTheme.border(ctx),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
                 ),
               ),
-              const SizedBox(height: 20),
-
-              // Case header
+              const SizedBox(height: 18),
+              if (hasPhoto) ...[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Image.file(
+                    File(offence.photoPath!),
+                    height: 160,
+                    width: double.infinity,
+                    fit: BoxFit.cover,
+                  ),
+                ),
+                const SizedBox(height: 14),
+              ],
               Row(
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [
-                          _getStatusColor(offence.status),
-                          _getStatusColor(offence.status).withOpacity(0.7),
-                        ],
-                      ),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Icon(_getStatusIcon(offence.status),
-                        color: Colors.white, size: 22),
-                  ),
-                  const SizedBox(width: 14),
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          offence.violatorName,
-                          style: GoogleFonts.poppins(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.darkSurface,
-                          ),
-                        ),
-                        Text(
-                          'Status: ${_statusLabel(offence.status)}',
-                          style: GoogleFonts.poppins(
-                            fontSize: 12,
-                            color: _getStatusColor(offence.status),
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
+                    child: Text(
+                      offence.violatorName,
+                      style: GoogleFonts.inter(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.primaryText(ctx),
+                      ),
                     ),
                   ),
+                  StatusBadge(status: offence.status),
                 ],
               ),
-              const SizedBox(height: 20),
-
-              // Description
+              const SizedBox(height: 12),
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF8F9FC),
-                  borderRadius: BorderRadius.circular(14),
+                  color: AppTheme.subtleBg(ctx),
+                  borderRadius: BorderRadius.circular(12),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Description',
-                      style: GoogleFonts.poppins(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.grey.shade500,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      offence.description,
-                      style: GoogleFonts.poppins(
-                        fontSize: 13,
-                        color: Colors.grey.shade700,
-                        height: 1.5,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  offence.description,
+                  style: GoogleFonts.inter(
+                    fontSize: 13.5,
+                    color: AppTheme.primaryText(ctx),
+                    height: 1.45,
+                  ),
                 ),
               ),
-              const SizedBox(height: 20),
-
-              // Action buttons — only show for PENDING cases
+              const SizedBox(height: 18),
               if (offence.status == 'PENDING') ...[
                 _buildActionButton(
-                  icon: Icons.check_circle_rounded,
+                  icon: Icons.check_circle_outline_rounded,
                   label: 'Approve Case',
-                  color: const Color(0xFF43A047),
+                  color: AppTheme.successColor,
                   onTap: () {
-                    Navigator.pop(context);
+                    Navigator.pop(ctx);
                     _updateStatus(offence, 'APPROVED');
-                  },
-                ),
-                const SizedBox(height: 10),
-                _buildActionButton(
-                  icon: Icons.cancel_rounded,
-                  label: 'Reject Case',
-                  color: AppTheme.errorColor,
-                  onTap: () {
-                    Navigator.pop(context);
-                    _updateStatus(offence, 'REJECTED');
                   },
                 ),
                 const SizedBox(height: 10),
                 _buildActionButton(
                   icon: Icons.gavel_rounded,
                   label: 'Refer to Court',
-                  color: const Color(0xFF7B1FA2),
+                  color: AppTheme.courtColor,
                   onTap: () {
-                    Navigator.pop(context);
+                    Navigator.pop(ctx);
                     _updateStatus(offence, 'COURT_REFERRAL');
                   },
                 ),
-              ] else ...[
+                const SizedBox(height: 10),
+                _buildActionButton(
+                  icon: Icons.cancel_outlined,
+                  label: 'Reject Case',
+                  color: AppTheme.errorColor,
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _updateStatus(offence, 'REJECTED');
+                  },
+                ),
+              ] else
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: _getStatusColor(offence.status).withOpacity(0.08),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: _getStatusColor(offence.status).withOpacity(0.2),
+                    color: AppTheme.statusColor(offence.status).withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    'Decision finalized: ${AppTheme.statusLabel(offence.status)}.',
+                    style: GoogleFonts.inter(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.statusColor(offence.status),
                     ),
                   ),
-                  child: Row(
-                    children: [
-                      Icon(_getStatusIcon(offence.status),
-                          color: _getStatusColor(offence.status)),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'This case has been ${_statusLabel(offence.status).toLowerCase()}',
-                          style: GoogleFonts.poppins(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: _getStatusColor(offence.status),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
                 ),
-              ],
-              const SizedBox(height: 12),
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF5F7FA),
-      body: RefreshIndicator(
-        onRefresh: _loadCases,
-        color: AppTheme.primaryColor,
-        child: CustomScrollView(
-          slivers: [
-            // ── Gradient App Bar ──
-            SliverAppBar(
-              expandedHeight: 200,
-              pinned: true,
-              elevation: 0,
-              backgroundColor: const Color(0xFF2E7D32),
-              foregroundColor: Colors.white,
-              flexibleSpace: FlexibleSpaceBar(
-                background: Container(
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        Color(0xFF43A047),
-                        Color(0xFF2E7D32),
-                        Color(0xFF1B5E20),
-                      ],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
-                  ),
-                  child: Stack(
-                    children: [
-                      Positioned(
-                        right: -40,
-                        top: -20,
-                        child: Container(
-                          width: 180,
-                          height: 180,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: Colors.white.withOpacity(0.06),
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        left: -20,
-                        bottom: -30,
-                        child: Container(
-                          width: 120,
-                          height: 120,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: Colors.white.withOpacity(0.04),
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        right: 24,
-                        bottom: 24,
-                        child: Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.12),
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: const Icon(Icons.fact_check_rounded,
-                              color: Colors.white, size: 32),
-                        ),
-                      ),
-                      Positioned(
-                        left: 20,
-                        bottom: 24,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withOpacity(0.15),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                '⚖️ CASE MANAGEMENT',
-                                style: GoogleFonts.poppins(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white,
-                                  letterSpacing: 1.2,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              'Case Approvals',
-                              style: GoogleFonts.poppins(
-                                fontSize: 26,
-                                fontWeight: FontWeight.w800,
-                                color: Colors.white,
-                                letterSpacing: -0.5,
-                                height: 1.1,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '${_cases.length} total cases',
-                              style: GoogleFonts.poppins(
-                                fontSize: 13,
-                                color: Colors.white.withOpacity(0.8),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-
-            // ── Body ──
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-                child: Column(
-                  children: [
-                    // ── Stats Row ──
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          _buildStatPill('Pending',
-                              _countByStatus('PENDING'), const Color(0xFFFF9800)),
-                          const SizedBox(width: 8),
-                          _buildStatPill('Approved',
-                              _countByStatus('APPROVED'), const Color(0xFF43A047)),
-                          const SizedBox(width: 8),
-                          _buildStatPill('Rejected',
-                              _countByStatus('REJECTED'), AppTheme.errorColor),
-                          const SizedBox(width: 8),
-                          _buildStatPill('Court',
-                              _countByStatus('COURT_REFERRAL'), const Color(0xFF7B1FA2)),
-                        ],
-                      ),
-                    )
-                        .animate()
-                        .fadeIn(duration: 400.ms)
-                        .slideY(begin: -0.1),
-
-                    const SizedBox(height: 16),
-
-                    // ── Filter Chips ──
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          _buildFilterChip('ALL', 'All', _cases.length),
-                          const SizedBox(width: 8),
-                          _buildFilterChip('PENDING', 'Pending',
-                              _countByStatus('PENDING')),
-                          const SizedBox(width: 8),
-                          _buildFilterChip('APPROVED', 'Approved',
-                              _countByStatus('APPROVED')),
-                          const SizedBox(width: 8),
-                          _buildFilterChip('REJECTED', 'Rejected',
-                              _countByStatus('REJECTED')),
-                          const SizedBox(width: 8),
-                          _buildFilterChip('COURT_REFERRAL', 'Court',
-                              _countByStatus('COURT_REFERRAL')),
-                        ],
-                      ),
-                    ).animate().fadeIn(duration: 400.ms, delay: 100.ms),
-
-                    const SizedBox(height: 16),
-                  ],
-                ),
-              ),
-            ),
-
-            // ── Case List ──
-            _isLoading
-                ? const SliverFillRemaining(
-                    child: Center(
-                        child: CircularProgressIndicator(
-                            color: Color(0xFF43A047))),
-                  )
-                : _filteredCases.isEmpty
-                    ? SliverFillRemaining(
-                        child: Center(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(24),
-                                decoration: BoxDecoration(
-                                  color:
-                                      const Color(0xFF43A047).withOpacity(0.08),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(
-                                    Icons.folder_open_rounded,
-                                    size: 56,
-                                    color: Color(0xFF43A047)),
-                              ),
-                              const SizedBox(height: 16),
-                              Text(
-                                'No cases found',
-                                style: GoogleFonts.poppins(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppTheme.darkSurface,
-                                ),
-                              ),
-                              Text(
-                                'Try a different filter',
-                                style: GoogleFonts.poppins(
-                                  fontSize: 13,
-                                  color: Colors.grey.shade500,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    : SliverPadding(
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                        sliver: SliverList(
-                          delegate: SliverChildBuilderDelegate(
-                            (context, index) {
-                              final offence = _filteredCases[index];
-                              final statusColor =
-                                  _getStatusColor(offence.status);
-
-                              return GestureDetector(
-                                onTap: () => _showActionDialog(offence),
-                                child: Container(
-                                  margin: const EdgeInsets.only(bottom: 12),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    borderRadius: BorderRadius.circular(20),
-                                    border: Border.all(
-                                        color: Colors.grey.shade100),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: statusColor.withOpacity(0.06),
-                                        blurRadius: 16,
-                                        offset: const Offset(0, 6),
-                                      ),
-                                    ],
-                                  ),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      // Photo
-                                      if (offence.photoPath != null &&
-                                          File(offence.photoPath!)
-                                              .existsSync())
-                                        ClipRRect(
-                                          borderRadius:
-                                              const BorderRadius.vertical(
-                                                  top: Radius.circular(20)),
-                                          child: SizedBox(
-                                            height: 140,
-                                            width: double.infinity,
-                                            child: Stack(
-                                              fit: StackFit.expand,
-                                              children: [
-                                                Image.file(
-                                                  File(offence.photoPath!),
-                                                  fit: BoxFit.cover,
-                                                ),
-                                                // Gradient overlay
-                                                Positioned(
-                                                  bottom: 0,
-                                                  left: 0,
-                                                  right: 0,
-                                                  child: Container(
-                                                    height: 50,
-                                                    decoration: BoxDecoration(
-                                                      gradient:
-                                                          LinearGradient(
-                                                        begin: Alignment
-                                                            .topCenter,
-                                                        end: Alignment
-                                                            .bottomCenter,
-                                                        colors: [
-                                                          Colors.transparent,
-                                                          Colors.black
-                                                              .withOpacity(
-                                                                  0.3),
-                                                        ],
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                                // Status badge on photo
-                                                Positioned(
-                                                  top: 10,
-                                                  right: 10,
-                                                  child: Container(
-                                                    padding: const EdgeInsets
-                                                        .symmetric(
-                                                        horizontal: 10,
-                                                        vertical: 5),
-                                                    decoration: BoxDecoration(
-                                                      color: statusColor,
-                                                      borderRadius:
-                                                          BorderRadius
-                                                              .circular(10),
-                                                      boxShadow: [
-                                                        BoxShadow(
-                                                          color: statusColor
-                                                              .withOpacity(
-                                                                  0.4),
-                                                          blurRadius: 8,
-                                                        ),
-                                                      ],
-                                                    ),
-                                                    child: Row(
-                                                      mainAxisSize:
-                                                          MainAxisSize.min,
-                                                      children: [
-                                                        Icon(
-                                                          _getStatusIcon(
-                                                              offence.status),
-                                                          color: Colors.white,
-                                                          size: 12,
-                                                        ),
-                                                        const SizedBox(
-                                                            width: 4),
-                                                        Text(
-                                                          _statusLabel(
-                                                              offence.status),
-                                                          style: GoogleFonts
-                                                              .poppins(
-                                                            fontSize: 10,
-                                                            fontWeight:
-                                                                FontWeight
-                                                                    .w700,
-                                                            color:
-                                                                Colors.white,
-                                                          ),
-                                                        ),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-
-                                      Padding(
-                                        padding: const EdgeInsets.all(16),
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Row(
-                                              children: [
-                                                Container(
-                                                  padding:
-                                                      const EdgeInsets.all(8),
-                                                  decoration: BoxDecoration(
-                                                    color: statusColor
-                                                        .withOpacity(0.1),
-                                                    borderRadius:
-                                                        BorderRadius
-                                                            .circular(10),
-                                                  ),
-                                                  child: Icon(
-                                                    Icons
-                                                        .person_outline_rounded,
-                                                    color: statusColor,
-                                                    size: 18,
-                                                  ),
-                                                ),
-                                                const SizedBox(width: 10),
-                                                Expanded(
-                                                  child: Column(
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment
-                                                            .start,
-                                                    children: [
-                                                      Text(
-                                                        offence.violatorName,
-                                                        style: GoogleFonts
-                                                            .poppins(
-                                                          fontSize: 15,
-                                                          fontWeight:
-                                                              FontWeight.w700,
-                                                          color: AppTheme
-                                                              .darkSurface,
-                                                        ),
-                                                      ),
-                                                      if (offence
-                                                                  .violatorId !=
-                                                              null &&
-                                                          offence.violatorId!
-                                                              .isNotEmpty)
-                                                        Text(
-                                                          'ID: ${offence.violatorId}',
-                                                          style: GoogleFonts
-                                                              .poppins(
-                                                            fontSize: 11,
-                                                            color: Colors.grey
-                                                                .shade500,
-                                                          ),
-                                                        ),
-                                                    ],
-                                                  ),
-                                                ),
-                                                // Status badge (no photo)
-                                                if (offence.photoPath ==
-                                                        null ||
-                                                    !File(offence.photoPath!)
-                                                        .existsSync())
-                                                  Container(
-                                                    padding: const EdgeInsets
-                                                        .symmetric(
-                                                        horizontal: 8,
-                                                        vertical: 4),
-                                                    decoration: BoxDecoration(
-                                                      color: statusColor
-                                                          .withOpacity(0.1),
-                                                      borderRadius:
-                                                          BorderRadius
-                                                              .circular(8),
-                                                    ),
-                                                    child: Row(
-                                                      mainAxisSize:
-                                                          MainAxisSize.min,
-                                                      children: [
-                                                        Icon(
-                                                          _getStatusIcon(
-                                                              offence.status),
-                                                          color: statusColor,
-                                                          size: 12,
-                                                        ),
-                                                        const SizedBox(
-                                                            width: 3),
-                                                        Text(
-                                                          _statusLabel(
-                                                              offence.status),
-                                                          style: GoogleFonts
-                                                              .poppins(
-                                                            fontSize: 10,
-                                                            fontWeight:
-                                                                FontWeight
-                                                                    .w700,
-                                                            color:
-                                                                statusColor,
-                                                          ),
-                                                        ),
-                                                      ],
-                                                    ),
-                                                  ),
-                                              ],
-                                            ),
-                                            const SizedBox(height: 8),
-                                            Text(
-                                              offence.description,
-                                              maxLines: 2,
-                                              overflow:
-                                                  TextOverflow.ellipsis,
-                                              style: GoogleFonts.poppins(
-                                                fontSize: 12,
-                                                color: Colors.grey.shade600,
-                                                height: 1.5,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 10),
-                                            Row(
-                                              children: [
-                                                Icon(
-                                                    Icons
-                                                        .calendar_today_rounded,
-                                                    size: 13,
-                                                    color:
-                                                        Colors.grey.shade400),
-                                                const SizedBox(width: 4),
-                                                Text(
-                                                  DateFormat(
-                                                          'MMM dd, yyyy • HH:mm')
-                                                      .format(offence
-                                                          .incidentDateTime),
-                                                  style: GoogleFonts.poppins(
-                                                    fontSize: 11,
-                                                    color:
-                                                        Colors.grey.shade500,
-                                                  ),
-                                                ),
-                                                const Spacer(),
-                                                if (offence.status ==
-                                                    'PENDING')
-                                                  Container(
-                                                    padding: const EdgeInsets
-                                                        .symmetric(
-                                                        horizontal: 10,
-                                                        vertical: 5),
-                                                    decoration: BoxDecoration(
-                                                      gradient: AppTheme
-                                                          .primaryGradient,
-                                                      borderRadius:
-                                                          BorderRadius
-                                                              .circular(10),
-                                                    ),
-                                                    child: Text(
-                                                      'Review →',
-                                                      style:
-                                                          GoogleFonts.poppins(
-                                                        fontSize: 11,
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                        color: Colors.white,
-                                                      ),
-                                                    ),
-                                                  ),
-                                              ],
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              )
-                                  .animate(delay: (index * 80).ms)
-                                  .fadeIn()
-                                  .slideY(begin: 0.08);
-                            },
-                            childCount: _filteredCases.length,
-                          ),
-                        ),
-                      ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildStatPill(String label, int count, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color.withOpacity(0.15)),
-        boxShadow: [
-          BoxShadow(
-            color: color.withOpacity(0.06),
-            blurRadius: 12,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: color,
-            ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            '$count',
-            style: GoogleFonts.poppins(
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-              color: color,
-            ),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            label,
-            style: GoogleFonts.poppins(
-              fontSize: 12,
-              color: Colors.grey.shade600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFilterChip(String value, String label, int count) {
-    final isSelected = _filterStatus == value;
-    final chipColor =
-        value == 'ALL' ? AppTheme.primaryColor : _getStatusColor(value);
-
-    return GestureDetector(
-      onTap: () => setState(() => _filterStatus = value),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        decoration: BoxDecoration(
-          color: isSelected ? chipColor : Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isSelected ? chipColor : Colors.grey.shade200,
-          ),
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(
-                    color: chipColor.withOpacity(0.2),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ]
-              : [],
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              label,
-              style: GoogleFonts.poppins(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: isSelected ? Colors.white : Colors.grey.shade700,
-              ),
-            ),
-            if (count > 0) ...[
-              const SizedBox(width: 6),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? Colors.white.withOpacity(0.25)
-                      : chipColor.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  '$count',
-                  style: GoogleFonts.poppins(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: isSelected ? Colors.white : chipColor,
-                  ),
-                ),
-              ),
-            ],
-          ],
         ),
       ),
     );
@@ -975,38 +239,170 @@ class _PendingApprovalsScreenState extends State<PendingApprovalsScreen> {
     required Color color,
     required VoidCallback onTap,
   }) {
-    return Container(
+    return SizedBox(
       width: double.infinity,
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.08),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: color.withOpacity(0.2)),
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(16),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, color: color, size: 20),
-                const SizedBox(width: 10),
-                Text(
-                  label,
-                  style: GoogleFonts.poppins(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: color,
-                  ),
-                ),
-              ],
-            ),
-          ),
+      height: 48,
+      child: OutlinedButton.icon(
+        onPressed: onTap,
+        icon: Icon(icon, color: color, size: 20),
+        label: Text(
+          label,
+          style: GoogleFonts.inter(color: color, fontWeight: FontWeight.w700),
+        ),
+        style: OutlinedButton.styleFrom(
+          backgroundColor: color.withValues(alpha: 0.08),
+          side: BorderSide(color: color.withValues(alpha: 0.3)),
         ),
       ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filtered = _filteredCases;
+
+    return Scaffold(
+      appBar: AppBar(
+        automaticallyImplyLeading: !widget.embedded,
+        title: const Text('Case Approvals'),
+      ),
+      body: RefreshIndicator(
+        onRefresh: _loadCases,
+        color: AppTheme.primaryColor,
+        child: Column(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              decoration: BoxDecoration(
+                color: AppTheme.cardBg(context),
+                border: Border(bottom: BorderSide(color: AppTheme.border(context))),
+              ),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  children: [
+                    _buildFilterChip('Pending', 'PENDING', _countByStatus('PENDING')),
+                    const SizedBox(width: 8),
+                    _buildFilterChip('All', 'ALL', _cases.length),
+                    const SizedBox(width: 8),
+                    _buildFilterChip('Approved', 'APPROVED', _countByStatus('APPROVED')),
+                    const SizedBox(width: 8),
+                    _buildFilterChip('Court', 'COURT_REFERRAL', _countByStatus('COURT_REFERRAL')),
+                    const SizedBox(width: 8),
+                    _buildFilterChip('Rejected', 'REJECTED', _countByStatus('REJECTED')),
+                  ],
+                ),
+              ),
+            ),
+            Expanded(
+              child: _isLoading
+                  ? const Center(child: CircularProgressIndicator(color: AppTheme.primaryColor))
+                  : filtered.isEmpty
+                      ? ListView(
+                          children: const [
+                            SizedBox(height: 60),
+                            EmptyStateView(
+                              icon: Icons.fact_check_outlined,
+                              title: 'No cases in this queue',
+                              subtitle: 'Switch filters above to inspect other case statuses.',
+                            ),
+                          ],
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.all(16),
+                          itemCount: filtered.length,
+                          itemBuilder: (context, index) {
+                            final offence = filtered[index];
+                            return AppCard(
+                              margin: const EdgeInsets.only(bottom: 12),
+                              onTap: () => _showReviewSheet(offence),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          offence.violatorName,
+                                          style: GoogleFonts.inter(
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppTheme.primaryText(context),
+                                          ),
+                                        ),
+                                      ),
+                                      StatusBadge(status: offence.status, compact: true),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    offence.description,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.inter(
+                                      fontSize: 12.5,
+                                      color: AppTheme.secondaryText(context),
+                                      height: 1.4,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Row(
+                                    children: [
+                                      Icon(Icons.calendar_today_outlined,
+                                          size: 12.5, color: AppTheme.mutedText(context)),
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        DateFormat('MMM dd, yyyy • HH:mm')
+                                            .format(offence.incidentDateTime),
+                                        style: GoogleFonts.inter(
+                                          fontSize: 11.5,
+                                          color: AppTheme.mutedText(context),
+                                        ),
+                                      ),
+                                      const Spacer(),
+                                      if (offence.status == 'PENDING')
+                                        Text(
+                                          'Review',
+                                          style: GoogleFonts.inter(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: AppTheme.primaryColor,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFilterChip(String label, String status, int count) {
+    final isSelected = _filterStatus == status;
+    final chipColor = status == 'ALL' ? AppTheme.primaryColor : AppTheme.statusColor(status);
+
+    return ChoiceChip(
+      selected: isSelected,
+      showCheckmark: false,
+      label: Text(
+        '$label ($count)',
+        style: GoogleFonts.inter(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: isSelected ? Colors.white : AppTheme.secondaryText(context),
+        ),
+      ),
+      selectedColor: chipColor,
+      backgroundColor: AppTheme.subtleBg(context),
+      side: BorderSide(color: isSelected ? chipColor : AppTheme.border(context)),
+      onSelected: (_) => setState(() => _filterStatus = status),
     );
   }
 }

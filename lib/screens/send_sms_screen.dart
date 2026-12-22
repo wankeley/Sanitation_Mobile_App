@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../theme/app_theme.dart';
+import '../widgets/common_widgets.dart';
 
 class SendSMSScreen extends StatefulWidget {
   final String recipientName;
@@ -26,58 +26,64 @@ class _SendSMSScreenState extends State<SendSMSScreen> {
 
   final Map<String, String> _templates = {
     'custom': '',
-    'warning': 'Dear {name}, this is an official notice from the Sanitation Monitoring Unit regarding a sanitation violation observed at your premises. Please take immediate corrective action to avoid further penalties.',
-    'follow_up': 'Dear {name}, this is a follow-up regarding the sanitation offence reported on your premises. Kindly provide an update on the corrective measures taken.',
-    'court_notice': 'Dear {name}, you are hereby notified that your sanitation case has been referred to court. Please contact the Sanitation Monitoring Unit for further details.',
-    'compliance': 'Dear {name}, we are pleased to inform you that your premises have been found compliant after the recent inspection. Thank you for your cooperation.',
+    'warning':
+        'Dear {name}, this is an official notice from the Sanitation Monitoring Unit regarding a sanitation violation observed at your premises. Please take immediate corrective action to avoid further penalties.',
+    'follow_up':
+        'Dear {name}, this is a follow-up regarding the sanitation offence reported at your premises. Kindly provide an update on the corrective measures taken.',
+    'court_notice':
+        'Dear {name}, you are hereby notified that your sanitation case has been referred to court. Please contact the Sanitation Monitoring Unit for further details.',
+    'compliance':
+        'Dear {name}, your premises have been found compliant following the recent sanitation inspection. Thank you for your cooperation.',
   };
-
-  @override
-  void initState() {
-    super.initState();
-    _messageController.text = '';
-  }
 
   void _onTemplateSelected(String key) {
     setState(() {
       _selectedTemplate = key;
-      if (key != 'custom') {
-        _messageController.text = _templates[key]!.replaceAll('{name}', widget.recipientName);
-      } else {
-        _messageController.text = '';
-      }
+      _messageController.text = key == 'custom'
+          ? ''
+          : _templates[key]!.replaceAll('{name}', widget.recipientName);
+      _messageController.selection = TextSelection.fromPosition(
+        TextPosition(offset: _messageController.text.length),
+      );
     });
   }
 
   Future<void> _sendSMS() async {
-    if (_messageController.text.trim().isEmpty) {
+    final text = _messageController.text.trim();
+    if (text.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text('Please enter a message'),
+        const SnackBar(
+          content: Text('Please enter a message before sending.'),
           backgroundColor: AppTheme.errorColor,
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         ),
       );
       return;
     }
 
-    final Uri smsUri = Uri(
+    // Encode spaces as %20 (not '+') for clean compatibility with iOS Messages.
+    final cleanPhone = widget.recipientPhone.replaceAll(RegExp(r'[^\d+]'), '');
+    final smsUri = Uri(
       scheme: 'sms',
-      path: widget.recipientPhone,
-      queryParameters: {'body': _messageController.text},
+      path: cleanPhone,
+      query: 'body=${Uri.encodeComponent(text)}',
     );
 
-    if (await canLaunchUrl(smsUri)) {
-      await launchUrl(smsUri);
-    } else {
+    try {
+      final launched = await launchUrl(smsUri, mode: LaunchMode.externalApplication);
+      if (!launched && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not open the Messages app on this device.'),
+            backgroundColor: AppTheme.errorColor,
+          ),
+        );
+      }
+    } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('Could not launch SMS app'),
+          const SnackBar(
+            content: Text('SMS is not available on this device or simulator.'),
             backgroundColor: AppTheme.errorColor,
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
         );
       }
@@ -87,172 +93,121 @@ class _SendSMSScreenState extends State<SendSMSScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF0F4F8),
-      appBar: AppBar(
-        title: Text('Send SMS', style: GoogleFonts.poppins(fontWeight: FontWeight.w700)),
-        backgroundColor: AppTheme.primaryColor,
-        elevation: 0,
-        foregroundColor: Colors.white,
-      ),
-      body: SingleChildScrollView(
+      appBar: AppBar(title: const Text('Send SMS Notice')),
+      body: ListView(
         padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Recipient Card
-            Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-                color: Colors.white,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.05),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
+        children: [
+          AppCard(
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(11),
+                  decoration: BoxDecoration(
+                    color: AppTheme.primaryColor.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(12),
                   ),
-                ],
-              ),
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: AppTheme.primaryColor.withOpacity(0.1),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(Icons.person, color: AppTheme.primaryColor, size: 24),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          widget.recipientName,
-                          style: GoogleFonts.poppins(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: const Color(0xFF1A237E),
-                          ),
+                  child: const Icon(Icons.person_outline_rounded, color: AppTheme.primaryColor),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.recipientName,
+                        style: GoogleFonts.inter(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.primaryText(context),
                         ),
-                        Row(
-                          children: [
-                            Icon(Icons.phone, size: 14, color: Colors.grey[500]),
-                            const SizedBox(width: 4),
-                            Text(
-                              widget.recipientPhone,
-                              style: GoogleFonts.poppins(fontSize: 13, color: Colors.grey[600]),
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          Icon(Icons.phone_outlined, size: 13, color: AppTheme.mutedText(context)),
+                          const SizedBox(width: 4),
+                          Text(
+                            widget.recipientPhone,
+                            style: GoogleFonts.inter(
+                              fontSize: 13,
+                              color: AppTheme.secondaryText(context),
                             ),
-                          ],
-                        ),
-                      ],
-                    ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            ).animate().slideY(begin: 0.1, end: 0).fadeIn(),
-
-            const SizedBox(height: 20),
-
-            // Template Selection
-            Text(
-              'Message Template',
-              style: GoogleFonts.poppins(fontSize: 15, fontWeight: FontWeight.w700, color: const Color(0xFF1A237E)),
+                ),
+              ],
             ),
-            const SizedBox(height: 10),
+          ),
 
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  _buildTemplateChip('Custom', 'custom'),
-                  const SizedBox(width: 8),
-                  _buildTemplateChip('Warning', 'warning'),
-                  const SizedBox(width: 8),
-                  _buildTemplateChip('Follow-up', 'follow_up'),
-                  const SizedBox(width: 8),
-                  _buildTemplateChip('Court Notice', 'court_notice'),
-                  const SizedBox(width: 8),
-                  _buildTemplateChip('Compliance', 'compliance'),
-                ],
-              ),
-            ).animate(delay: 100.ms).slideY(begin: 0.1, end: 0).fadeIn(),
+          const SizedBox(height: 20),
+          const SectionHeader(title: 'Message Template'),
+          const SizedBox(height: 10),
 
-            const SizedBox(height: 20),
-
-            // Message Input
-            Text(
-              'Message',
-              style: GoogleFonts.poppins(fontSize: 15, fontWeight: FontWeight.w700, color: const Color(0xFF1A237E)),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _buildTemplateChip('Custom', 'custom'),
+                const SizedBox(width: 8),
+                _buildTemplateChip('Warning', 'warning'),
+                const SizedBox(width: 8),
+                _buildTemplateChip('Follow-up', 'follow_up'),
+                const SizedBox(width: 8),
+                _buildTemplateChip('Court Notice', 'court_notice'),
+                const SizedBox(width: 8),
+                _buildTemplateChip('Compliance', 'compliance'),
+              ],
             ),
-            const SizedBox(height: 10),
+          ),
 
-            Container(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(16),
-                color: Colors.white,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.05),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
+          const SizedBox(height: 20),
+          const SectionHeader(title: 'Message'),
+          const SizedBox(height: 10),
+
+          TextFormField(
+            controller: _messageController,
+            maxLines: 6,
+            style: GoogleFonts.inter(fontSize: 14, color: AppTheme.primaryText(context)),
+            decoration: const InputDecoration(
+              hintText: 'Type your official notice here...',
+              alignLabelWithHint: true,
+            ),
+          ),
+
+          const SizedBox(height: 8),
+
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _messageController,
+            builder: (context, value, _) {
+              final count = value.text.length;
+              return Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  '$count ${count == 1 ? 'character' : 'characters'}',
+                  style: GoogleFonts.inter(
+                    fontSize: 12,
+                    color: AppTheme.mutedText(context),
                   ),
-                ],
-              ),
-              child: TextFormField(
-                controller: _messageController,
-                maxLines: 6,
-                decoration: InputDecoration(
-                  hintText: 'Type your message here...',
-                  hintStyle: GoogleFonts.poppins(fontSize: 14, color: Colors.grey[400]),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    borderSide: BorderSide.none,
-                  ),
-                  filled: true,
-                  fillColor: Colors.white,
-                  contentPadding: const EdgeInsets.all(16),
                 ),
-                style: GoogleFonts.poppins(fontSize: 14),
-              ),
-            ).animate(delay: 200.ms).slideY(begin: 0.1, end: 0).fadeIn(),
+              );
+            },
+          ),
 
-            const SizedBox(height: 24),
+          const SizedBox(height: 20),
 
-            // Character Count
-            Align(
-              alignment: Alignment.centerRight,
-              child: Text(
-                '${_messageController.text.length} characters',
-                style: GoogleFonts.poppins(fontSize: 12, color: Colors.grey[500]),
-              ),
+          SizedBox(
+            width: double.infinity,
+            height: 52,
+            child: ElevatedButton.icon(
+              onPressed: _sendSMS,
+              icon: const Icon(Icons.send_rounded, size: 19),
+              label: const Text('Open in Messages'),
             ),
-
-            const SizedBox(height: 16),
-
-            // Send Button
-            SizedBox(
-              width: double.infinity,
-              height: 56,
-              child: ElevatedButton.icon(
-                onPressed: _sendSMS,
-                icon: const Icon(Icons.send_rounded, size: 20),
-                label: Text(
-                  'Send SMS',
-                  style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.w700),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.primaryColor,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  elevation: 4,
-                  shadowColor: AppTheme.primaryColor.withOpacity(0.4),
-                ),
-              ),
-            ).animate(delay: 300.ms).slideY(begin: 0.1, end: 0).fadeIn(),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -262,16 +217,19 @@ class _SendSMSScreenState extends State<SendSMSScreen> {
     return ChoiceChip(
       label: Text(
         label,
-        style: GoogleFonts.poppins(
-          fontSize: 12,
+        style: GoogleFonts.inter(
+          fontSize: 12.5,
           fontWeight: FontWeight.w600,
-          color: isSelected ? Colors.white : const Color(0xFF37474F),
+          color: isSelected ? Colors.white : AppTheme.secondaryText(context),
         ),
       ),
       selected: isSelected,
       selectedColor: AppTheme.primaryColor,
-      backgroundColor: Colors.white,
-      side: BorderSide(color: isSelected ? AppTheme.primaryColor : Colors.grey[300]!),
+      backgroundColor: AppTheme.cardBg(context),
+      side: BorderSide(
+        color: isSelected ? AppTheme.primaryColor : AppTheme.border(context),
+      ),
+      showCheckmark: false,
       onSelected: (_) => _onTemplateSelected(key),
     );
   }

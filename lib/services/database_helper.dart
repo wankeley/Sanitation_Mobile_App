@@ -1,24 +1,51 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide User;
-import '../models/user_model.dart';
-import '../models/inspection_model.dart';
-import '../models/offence_model.dart';
 import '../models/app_notification_model.dart';
+import '../models/inspection_model.dart';
+import '../models/issue_model.dart';
+import '../models/offence_model.dart';
+import '../models/user_model.dart';
+import 'demo_data_service.dart';
 
 class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
 
   DatabaseHelper._init();
 
+  bool _isDemoMode = false;
+  bool get isDemoMode => _isDemoMode;
+
+  void setDemoMode(bool enabled) {
+    _isDemoMode = enabled;
+  }
+
+  DemoDataService get _demo => DemoDataService.instance;
+
   SupabaseClient get supabase => Supabase.instance.client;
 
   // ─── AUTH & PROFILE OPERATIONS ──────────────────────────────────────────
 
-  /// Sign in user with Supabase Auth and retrieve profile
+  /// Immediately enters Demo Mode for the requested role (Officer or Supervisor).
+  Future<User> loginAsDemo(UserRole role) async {
+    _isDemoMode = true;
+    return _demo.getDemoUser(role);
+  }
+
+  /// Sign in user with Supabase Auth and retrieve profile.
+  /// Built-in demo credentials seamlessly activate Demo Mode if Supabase is unavailable or unseeded.
   Future<User?> login(String email, String password) async {
+    final trimmedEmail = email.trim();
+    final demoMatch = _demo.authenticateDemoCredentials(trimmedEmail, password);
+
+    if (demoMatch != null) {
+      _isDemoMode = true;
+      return demoMatch;
+    }
+
+    _isDemoMode = false;
     try {
       final response = await supabase.auth.signInWithPassword(
-        email: email.trim(),
+        email: trimmedEmail,
         password: password,
       );
 
@@ -26,7 +53,6 @@ class DatabaseHelper {
 
       final userId = response.user!.id;
       final profile = await getUserById(userId);
-
       if (profile != null) return profile;
 
       // Fallback: construct User object from Supabase Auth metadata
@@ -34,29 +60,28 @@ class DatabaseHelper {
       final roleStr = meta['role'] ?? 'OFFICER';
       final newUser = User(
         id: userId,
-        fullName: meta['full_name'] ?? SPLIT_EMAIL(email),
-        email: email,
-        phoneNumber: meta['phone_number'],
+        fullName: meta['full_name'] ?? _emailPrefix(trimmedEmail),
+        email: trimmedEmail,
+        phoneNumber: meta['phone_number']?.toString(),
         role: UserRole.values.firstWhere(
           (e) => e.name.toUpperCase() == roleStr.toString().toUpperCase(),
           orElse: () => UserRole.OFFICER,
         ),
-        patrolArea: meta['patrol_area'],
+        patrolArea: meta['patrol_area']?.toString(),
       );
 
-      // Ensure profile exists in profiles table
       await _upsertProfile(newUser);
       return newUser;
     } on AuthException catch (e) {
       debugPrint('Supabase Auth Error: ${e.message}');
-      throw e.message;
+      throw Exception(e.message);
     } catch (e) {
       debugPrint('Login Error: $e');
       rethrow;
     }
   }
 
-  /// Register a new user with Supabase Auth & create profile
+  /// Register a new user with Supabase Auth & create profile.
   Future<User?> signUp({
     required String fullName,
     required String email,
@@ -91,17 +116,23 @@ class DatabaseHelper {
 
       await _upsertProfile(newUser);
       return newUser;
+    } on AuthException catch (e) {
+      throw Exception(e.message);
     } catch (e) {
       debugPrint('SignUp Error: $e');
       rethrow;
     }
   }
 
-  /// Create User wrapper matching legacy signature
-  Future<int> createUser(User user) async {
+  /// Creates a new user. In Demo Mode, adds directly to the in-memory directory.
+  /// In live mode, inserts a profile record without replacing the active supervisor session.
+  Future<User> createUser(User user) async {
+    if (_isDemoMode) {
+      return _demo.createUser(user);
+    }
     try {
       if (user.password != null && user.password!.isNotEmpty) {
-        await signUp(
+        final created = await signUp(
           fullName: user.fullName,
           email: user.email,
           password: user.password!,
@@ -109,18 +140,38 @@ class DatabaseHelper {
           phoneNumber: user.phoneNumber,
           patrolArea: user.patrolArea,
         );
+        if (created == null) {
+          throw Exception('Could not create user account.');
+        }
+        return created;
       } else {
-        await _upsertProfile(user);
+        await supabase.from('profiles').upsert(user.toSupabaseMap());
+        return user;
       }
-      return 1;
     } catch (e) {
       debugPrint('createUser Error: $e');
-      return 0;
+      rethrow;
     }
   }
 
-  /// Get current user profile from active Supabase session
+  /// Updates the currently signed-in user's password.
+  Future<void> updatePassword(String newPassword) async {
+    if (newPassword.length < 6) {
+      throw Exception('Password must be at least 6 characters long.');
+    }
+    if (_isDemoMode) {
+      return;
+    }
+    try {
+      await supabase.auth.updateUser(UserAttributes(password: newPassword));
+    } on AuthException catch (e) {
+      throw Exception(e.message);
+    }
+  }
+
+  /// Get current user profile from active Supabase session.
   Future<User?> getCurrentUserProfile() async {
+    if (_isDemoMode) return null;
     try {
       final currentUser = supabase.auth.currentUser;
       if (currentUser == null) return null;
@@ -132,10 +183,19 @@ class DatabaseHelper {
   }
 
   Future<void> signOut() async {
-    await supabase.auth.signOut();
+    if (_isDemoMode) {
+      _isDemoMode = false;
+      return;
+    }
+    try {
+      await supabase.auth.signOut();
+    } catch (e) {
+      debugPrint('signOut Error: $e');
+    }
   }
 
   Future<User?> getUserById(String id) async {
+    if (_isDemoMode) return _demo.getUserById(id);
     try {
       final data = await supabase
           .from('profiles')
@@ -155,24 +215,23 @@ class DatabaseHelper {
 
   Future<void> _upsertProfile(User user) async {
     try {
-      final map = user.toSupabaseMap();
-      await supabase.from('profiles').upsert(map);
+      await supabase.from('profiles').upsert(user.toSupabaseMap());
     } catch (e) {
       debugPrint('upsertProfile Error: $e');
     }
   }
 
   Future<List<User>> getAllUsers() async {
+    if (_isDemoMode) return _demo.getAllUsers();
     try {
       final response = await supabase
           .from('profiles')
           .select()
           .order('full_name', ascending: true);
 
-      final list = (response as List)
+      return (response as List)
           .map((item) => User.fromMap(item as Map<String, dynamic>))
           .toList();
-      return list;
     } catch (e) {
       debugPrint('getAllUsers Error: $e');
       return [];
@@ -180,6 +239,7 @@ class DatabaseHelper {
   }
 
   Future<List<User>> getOfficers() async {
+    if (_isDemoMode) return _demo.getOfficers();
     try {
       final response = await supabase
           .from('profiles')
@@ -187,60 +247,63 @@ class DatabaseHelper {
           .eq('role', 'OFFICER')
           .order('full_name', ascending: true);
 
-      final list = (response as List)
+      return (response as List)
           .map((item) => User.fromMap(item as Map<String, dynamic>))
           .toList();
-      return list;
     } catch (e) {
       debugPrint('getOfficers Error: $e');
       return [];
     }
   }
 
-  Future<int> getOfficerCount() async {
-    return await getUserCountByRole('OFFICER');
-  }
+  Future<int> getOfficerCount() async => getUserCountByRole('OFFICER');
 
   Future<int> getUserCountByRole(String role) async {
+    if (_isDemoMode) return _demo.getUserCountByRole(role);
     try {
-      final count = await supabase
-          .from('profiles')
-          .count()
-          .eq('role', role);
-      return count;
+      return await supabase.from('profiles').count().eq('role', role);
     } catch (e) {
       debugPrint('getUserCountByRole Error: $e');
       return 0;
     }
   }
 
-  Future<int> updateUser(User user) async {
+  Future<void> updateUser(User user) async {
+    if (user.id == null || user.id!.isEmpty) {
+      throw Exception('User ID is required to update a profile.');
+    }
+    if (_isDemoMode) {
+      _demo.updateUser(user);
+      return;
+    }
     try {
-      if (user.id == null) return 0;
       await supabase
           .from('profiles')
           .update(user.toSupabaseMap())
           .eq('id', user.id!);
-      return 1;
     } catch (e) {
       debugPrint('updateUser Error: $e');
-      return 0;
+      rethrow;
     }
   }
 
-  Future<int> deleteUser(dynamic id) async {
+  Future<void> deleteUser(String id) async {
+    if (_isDemoMode) {
+      _demo.deleteUser(id);
+      return;
+    }
     try {
-      await supabase.from('profiles').delete().eq('id', id.toString());
-      return 1;
+      await supabase.from('profiles').delete().eq('id', id);
     } catch (e) {
       debugPrint('deleteUser Error: $e');
-      return 0;
+      rethrow;
     }
   }
 
   // ─── INSPECTIONS QUERIES ────────────────────────────────────────────────
 
   Future<List<SanitationInspection>> getInspections() async {
+    if (_isDemoMode) return _demo.getInspections();
     try {
       final response = await supabase
           .from('inspections')
@@ -256,12 +319,13 @@ class DatabaseHelper {
     }
   }
 
-  Future<List<SanitationInspection>> getInspectionsByOfficer(dynamic officerId) async {
+  Future<List<SanitationInspection>> getInspectionsByOfficer(String officerId) async {
+    if (_isDemoMode) return _demo.getInspectionsByOfficer(officerId);
     try {
       final response = await supabase
           .from('inspections')
           .select()
-          .eq('inspector_id', officerId.toString())
+          .eq('inspector_id', officerId)
           .order('inspection_date_time', ascending: false);
 
       return (response as List)
@@ -273,41 +337,57 @@ class DatabaseHelper {
     }
   }
 
-  Future<int> getInspectionCountByOfficer(dynamic officerId) async {
+  Future<int> getInspectionCountByOfficer(String officerId) async {
+    if (_isDemoMode) return _demo.getInspectionsByOfficer(officerId).length;
     try {
-      final count = await supabase
+      return await supabase
           .from('inspections')
           .count()
-          .eq('inspector_id', officerId.toString());
-      return count;
+          .eq('inspector_id', officerId);
     } catch (e) {
       debugPrint('getInspectionCountByOfficer Error: $e');
       return 0;
     }
   }
 
-  Future<int> getCompletedInspectionCount(dynamic officerId) async {
+  Future<int> getCompletedInspectionCount(String officerId) async {
+    if (_isDemoMode) {
+      return _demo
+          .getInspectionsByOfficer(officerId)
+          .where((i) => i.status == 'COMPLETED')
+          .length;
+    }
     try {
-      final count = await supabase
+      return await supabase
           .from('inspections')
           .count()
-          .eq('inspector_id', officerId.toString())
+          .eq('inspector_id', officerId)
           .eq('status', 'COMPLETED');
-      return count;
     } catch (e) {
       debugPrint('getCompletedInspectionCount Error: $e');
       return 0;
     }
   }
 
-  Future<int> getPendingInspectionCount(dynamic officerId) async {
+  Future<int> getPendingInspectionCount(String officerId) async {
+    if (_isDemoMode) {
+      return _demo
+          .getInspectionsByOfficer(officerId)
+          .where((i) => i.status == 'PLANNED' || i.status == 'IN_PROGRESS')
+          .length;
+    }
     try {
-      final count = await supabase
+      final planned = await supabase
           .from('inspections')
           .count()
-          .eq('inspector_id', officerId.toString())
+          .eq('inspector_id', officerId)
           .eq('status', 'PLANNED');
-      return count;
+      final inProgress = await supabase
+          .from('inspections')
+          .count()
+          .eq('inspector_id', officerId)
+          .eq('status', 'IN_PROGRESS');
+      return planned + inProgress;
     } catch (e) {
       debugPrint('getPendingInspectionCount Error: $e');
       return 0;
@@ -315,35 +395,44 @@ class DatabaseHelper {
   }
 
   Future<int> getTotalInspectionCount() async {
+    if (_isDemoMode) return _demo.getInspections().length;
     try {
-      final count = await supabase.from('inspections').count();
-      return count;
+      return await supabase.from('inspections').count();
     } catch (e) {
       debugPrint('getTotalInspectionCount Error: $e');
       return 0;
     }
   }
 
-  Future<int> assignInspection(dynamic inspectionId, dynamic officerId) async {
+  Future<void> assignInspection(String inspectionId, String officerId) async {
+    if (_isDemoMode) {
+      _demo.assignInspection(inspectionId, officerId);
+      return;
+    }
     try {
       await supabase.from('inspections').update({
-        'inspector_id': officerId.toString(),
+        'inspector_id': officerId,
         'status': 'PLANNED',
-      }).eq('id', inspectionId.toString());
-      return 1;
+      }).eq('id', inspectionId);
     } catch (e) {
       debugPrint('assignInspection Error: $e');
-      return 0;
+      rethrow;
     }
   }
 
-  Future<List<SanitationInspection>> getInspectionsByDateRange(DateTime start, DateTime end) async {
+  Future<List<SanitationInspection>> getInspectionsByDateRange(
+    DateTime start,
+    DateTime end,
+  ) async {
+    if (_isDemoMode) return _demo.getInspectionsByDateRange(start, end);
     try {
+      final startBound = DateTime(start.year, start.month, start.day);
+      final endBound = DateTime(end.year, end.month, end.day, 23, 59, 59, 999);
       final response = await supabase
           .from('inspections')
           .select()
-          .gte('inspection_date_time', start.toIso8601String())
-          .lte('inspection_date_time', end.toIso8601String())
+          .gte('inspection_date_time', startBound.toIso8601String())
+          .lte('inspection_date_time', endBound.toIso8601String())
           .order('inspection_date_time', ascending: false);
 
       return (response as List)
@@ -355,19 +444,62 @@ class DatabaseHelper {
     }
   }
 
-  Future<int> insertInspection(SanitationInspection inspection) async {
+  Future<SanitationInspection> insertInspection(SanitationInspection inspection) async {
+    if (_isDemoMode) {
+      return _demo.insertInspection(inspection);
+    }
     try {
-      await supabase.from('inspections').insert(inspection.toSupabaseMap());
-      return 1;
+      final inserted = await supabase
+          .from('inspections')
+          .insert(inspection.toSupabaseMap())
+          .select()
+          .single();
+      return SanitationInspection.fromMap(inserted);
     } catch (e) {
       debugPrint('insertInspection Error: $e');
-      return 0;
+      rethrow;
+    }
+  }
+
+  Future<void> updateInspection(SanitationInspection inspection) async {
+    if (inspection.id == null || inspection.id!.isEmpty) {
+      throw Exception('Inspection ID is required to update an inspection.');
+    }
+    if (_isDemoMode) {
+      _demo.updateInspection(inspection);
+      return;
+    }
+    try {
+      await supabase
+          .from('inspections')
+          .update(inspection.toSupabaseMap())
+          .eq('id', inspection.id!);
+    } catch (e) {
+      debugPrint('updateInspection Error: $e');
+      rethrow;
+    }
+  }
+
+  Future<void> updateInspectionStatus(String inspectionId, String status) async {
+    if (_isDemoMode) {
+      _demo.updateInspectionStatus(inspectionId, status);
+      return;
+    }
+    try {
+      await supabase
+          .from('inspections')
+          .update({'status': status})
+          .eq('id', inspectionId);
+    } catch (e) {
+      debugPrint('updateInspectionStatus Error: $e');
+      rethrow;
     }
   }
 
   // ─── OFFENCE / CASE QUERIES ─────────────────────────────────────────────
 
   Future<List<Offence>> getAllOffences() async {
+    if (_isDemoMode) return _demo.getAllOffences();
     try {
       final response = await supabase
           .from('offences')
@@ -383,12 +515,13 @@ class DatabaseHelper {
     }
   }
 
-  Future<List<Offence>> getOffencesByOfficer(dynamic officerId) async {
+  Future<List<Offence>> getOffencesByOfficer(String officerId) async {
+    if (_isDemoMode) return _demo.getOffencesByOfficer(officerId);
     try {
       final response = await supabase
           .from('offences')
           .select()
-          .eq('reported_by', officerId.toString())
+          .eq('reported_by', officerId)
           .order('incident_date_time', ascending: false);
 
       return (response as List)
@@ -400,13 +533,13 @@ class DatabaseHelper {
     }
   }
 
-  Future<int> getOffenceCountByOfficer(dynamic officerId) async {
+  Future<int> getOffenceCountByOfficer(String officerId) async {
+    if (_isDemoMode) return _demo.getOffencesByOfficer(officerId).length;
     try {
-      final count = await supabase
+      return await supabase
           .from('offences')
           .count()
-          .eq('reported_by', officerId.toString());
-      return count;
+          .eq('reported_by', officerId);
     } catch (e) {
       debugPrint('getOffenceCountByOfficer Error: $e');
       return 0;
@@ -414,12 +547,11 @@ class DatabaseHelper {
   }
 
   Future<int> getOffenceCountByStatus(String status) async {
+    if (_isDemoMode) {
+      return _demo.getAllOffences().where((o) => o.status == status).length;
+    }
     try {
-      final count = await supabase
-          .from('offences')
-          .count()
-          .eq('status', status);
-      return count;
+      return await supabase.from('offences').count().eq('status', status);
     } catch (e) {
       debugPrint('getOffenceCountByStatus Error: $e');
       return 0;
@@ -427,9 +559,9 @@ class DatabaseHelper {
   }
 
   Future<int> getTotalOffenceCount() async {
+    if (_isDemoMode) return _demo.getAllOffences().length;
     try {
-      final count = await supabase.from('offences').count();
-      return count;
+      return await supabase.from('offences').count();
     } catch (e) {
       debugPrint('getTotalOffenceCount Error: $e');
       return 0;
@@ -437,26 +569,32 @@ class DatabaseHelper {
   }
 
   Future<int> getCasesThisWeek() async {
+    if (_isDemoMode) return _demo.getCasesThisWeek();
     try {
       final weekAgo = DateTime.now().subtract(const Duration(days: 7));
-      final count = await supabase
+      return await supabase
           .from('offences')
           .count()
           .gte('incident_date_time', weekAgo.toIso8601String());
-      return count;
     } catch (e) {
       debugPrint('getCasesThisWeek Error: $e');
       return 0;
     }
   }
 
-  Future<List<Offence>> getOffencesByDateRange(DateTime start, DateTime end) async {
+  Future<List<Offence>> getOffencesByDateRange(
+    DateTime start,
+    DateTime end,
+  ) async {
+    if (_isDemoMode) return _demo.getOffencesByDateRange(start, end);
     try {
+      final startBound = DateTime(start.year, start.month, start.day);
+      final endBound = DateTime(end.year, end.month, end.day, 23, 59, 59, 999);
       final response = await supabase
           .from('offences')
           .select()
-          .gte('incident_date_time', start.toIso8601String())
-          .lte('incident_date_time', end.toIso8601String())
+          .gte('incident_date_time', startBound.toIso8601String())
+          .lte('incident_date_time', endBound.toIso8601String())
           .order('incident_date_time', ascending: false);
 
       return (response as List)
@@ -468,42 +606,64 @@ class DatabaseHelper {
     }
   }
 
-  Future<int> insertOffence(Offence offence) async {
+  Future<Offence> insertOffence(Offence offence) async {
+    if (_isDemoMode) {
+      return _demo.insertOffence(offence);
+    }
     try {
-      await supabase.from('offences').insert(offence.toSupabaseMap());
-      return 1;
+      final inserted = await supabase
+          .from('offences')
+          .insert(offence.toSupabaseMap())
+          .select()
+          .single();
+      return Offence.fromMap(inserted);
     } catch (e) {
       debugPrint('insertOffence Error: $e');
-      return 0;
+      rethrow;
     }
   }
 
-  Future<int> updateOffenceStatus(dynamic caseId, String status) async {
+  Future<void> updateOffenceStatus(String caseId, String status) async {
+    if (_isDemoMode) {
+      _demo.updateOffenceStatus(caseId, status);
+      return;
+    }
     try {
-      await supabase.from('offences').update({'status': status}).eq('id', caseId.toString());
-      return 1;
+      await supabase
+          .from('offences')
+          .update({'status': status})
+          .eq('id', caseId);
     } catch (e) {
       debugPrint('updateOffenceStatus Error: $e');
-      return 0;
+      rethrow;
     }
   }
 
   // ─── NOTIFICATION QUERIES ──────────────────────────────────────────────
 
-  Future<int> insertNotification(AppNotification notification) async {
+  Future<void> insertNotification(AppNotification notification) async {
+    if (_isDemoMode) {
+      _demo.insertNotification(notification);
+      return;
+    }
     try {
       await supabase.from('notifications').insert(notification.toSupabaseMap());
-      return 1;
     } catch (e) {
       debugPrint('insertNotification Error: $e');
-      return 0;
     }
   }
 
-  Future<List<AppNotification>> getNotificationsForUser(dynamic userId, {int limit = 50}) async {
+  Future<List<AppNotification>> getNotificationsForUser(
+    String? userId, {
+    int limit = 50,
+  }) async {
+    if (_isDemoMode) {
+      return _demo.getNotificationsForUser(userId, limit: limit);
+    }
     try {
-      final userIdStr = userId?.toString();
-      final filter = userIdStr != null ? 'for_user_id.eq.$userIdStr,for_user_id.is.null' : 'for_user_id.is.null';
+      final filter = userId != null && userId.isNotEmpty
+          ? 'for_user_id.eq.$userId,for_user_id.is.null'
+          : 'for_user_id.is.null';
 
       final response = await supabase
           .from('notifications')
@@ -521,42 +681,52 @@ class DatabaseHelper {
     }
   }
 
-  Future<int> getUnreadNotificationCount(dynamic userId) async {
+  Future<int> getUnreadNotificationCount(String? userId) async {
+    if (_isDemoMode) {
+      return _demo.getUnreadNotificationCount(userId);
+    }
     try {
-      final userIdStr = userId?.toString();
-      final filter = userIdStr != null ? 'for_user_id.eq.$userIdStr,for_user_id.is.null' : 'for_user_id.is.null';
+      final filter = userId != null && userId.isNotEmpty
+          ? 'for_user_id.eq.$userId,for_user_id.is.null'
+          : 'for_user_id.is.null';
 
-      final count = await supabase
+      return await supabase
           .from('notifications')
           .count()
           .or(filter)
           .eq('is_read', false);
-      return count;
     } catch (e) {
       debugPrint('getUnreadNotificationCount Error: $e');
       return 0;
     }
   }
 
-  Future<void> markNotificationAsRead(dynamic notificationId) async {
+  Future<void> markNotificationAsRead(String notificationId) async {
+    if (_isDemoMode) {
+      _demo.markNotificationAsRead(notificationId);
+      return;
+    }
     try {
       await supabase
           .from('notifications')
           .update({'is_read': true})
-          .eq('id', notificationId.toString());
+          .eq('id', notificationId);
     } catch (e) {
       debugPrint('markNotificationAsRead Error: $e');
     }
   }
 
-  Future<void> markAllNotificationsAsRead(dynamic userId) async {
+  Future<void> markAllNotificationsAsRead(String? userId) async {
+    if (_isDemoMode) {
+      _demo.markAllNotificationsAsRead(userId);
+      return;
+    }
     try {
-      final userIdStr = userId?.toString();
-      if (userIdStr != null) {
+      if (userId != null && userId.isNotEmpty) {
         await supabase
             .from('notifications')
             .update({'is_read': true})
-            .or('for_user_id.eq.$userIdStr,for_user_id.is.null')
+            .or('for_user_id.eq.$userId,for_user_id.is.null')
             .eq('is_read', false);
       }
     } catch (e) {
@@ -564,7 +734,32 @@ class DatabaseHelper {
     }
   }
 
-  Future<void> notifyAllSupervisors(String title, String message, String type, {dynamic relatedId}) async {
+  Future<void> notifyUser(
+    String userId,
+    String title,
+    String message,
+    String type, {
+    String? relatedId,
+  }) async {
+    await insertNotification(AppNotification(
+      title: title,
+      message: message,
+      type: type,
+      relatedId: relatedId,
+      forUserId: userId,
+    ));
+  }
+
+  Future<void> notifyAllSupervisors(
+    String title,
+    String message,
+    String type, {
+    String? relatedId,
+  }) async {
+    if (_isDemoMode) {
+      _demo.notifyAllSupervisors(title, message, type, relatedId: relatedId);
+      return;
+    }
     try {
       final supervisors = await supabase
           .from('profiles')
@@ -578,7 +773,7 @@ class DatabaseHelper {
             title: title,
             message: message,
             type: type,
-            relatedId: relatedId?.toString(),
+            relatedId: relatedId,
             forUserId: supId,
           ));
         }
@@ -588,69 +783,26 @@ class DatabaseHelper {
     }
   }
 
-  // ─── LEGACY MAP HELPER METHODS FOR COMPATIBILITY ───────────────────────
+  // ─── ISSUES / SUPPORT TICKETS ───────────────────────────────────────────
 
-  Future<int> insert(String table, Map<String, dynamic> data) async {
+  Future<Issue> insertIssue(Issue issue) async {
+    if (_isDemoMode) {
+      return _demo.insertIssue(issue);
+    }
     try {
-      final convertedMap = _convertToSnakeCaseMap(data);
-      await supabase.from(table).insert(convertedMap);
-      return 1;
+      final inserted = await supabase
+          .from('issues')
+          .insert(issue.toSupabaseMap())
+          .select()
+          .single();
+      return Issue.fromMap(inserted);
     } catch (e) {
-      debugPrint('insert ($table) Error: $e');
-      return 0;
+      debugPrint('insertIssue Error: $e');
+      rethrow;
     }
   }
 
-  Future<List<Map<String, dynamic>>> queryAll(String table) async {
-    try {
-      final response = await supabase.from(table).select();
-      return (response as List).map((e) => Map<String, dynamic>.from(e)).toList();
-    } catch (e) {
-      debugPrint('queryAll ($table) Error: $e');
-      return [];
-    }
-  }
-
-  Future<int> update(String table, Map<String, dynamic> data, String where, List<dynamic> whereArgs) async {
-    try {
-      final convertedMap = _convertToSnakeCaseMap(data);
-      
-      // Basic SQL where parsing (e.g. 'id = ?')
-      final column = where.split('=').first.trim().replaceAll('`', '');
-      final snakeColumn = _camelToSnake(column);
-      final value = whereArgs.isNotEmpty ? whereArgs.first : null;
-
-      if (value != null) {
-        await supabase.from(table).update(convertedMap).eq(snakeColumn, value.toString());
-        return 1;
-      }
-      return 0;
-    } catch (e) {
-      debugPrint('update ($table) Error: $e');
-      return 0;
-    }
-  }
-
-  Map<String, dynamic> _convertToSnakeCaseMap(Map<String, dynamic> original) {
-    final Map<String, dynamic> result = {};
-    original.forEach((key, value) {
-      final snakeKey = _camelToSnake(key);
-      result[snakeKey] = value;
-    });
-    return result;
-  }
-
-  String _camelToSnake(String input) {
-    return input.replaceAllMapped(
-      RegExp(r'(?<=[a-z0-9])[A-Z]'),
-      (match) => '_${match.group(0)!.toLowerCase()}',
-    );
-  }
-
-  String SPLIT_EMAIL(String email) {
-    if (email.contains('@')) {
-      return email.split('@').first;
-    }
-    return email;
+  String _emailPrefix(String email) {
+    return email.contains('@') ? email.split('@').first : email;
   }
 }

@@ -1,24 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
-import 'package:latlong2/latlong.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:flutter_animate/flutter_animate.dart';
 import 'package:intl/intl.dart';
-import 'dart:ui';
-import '../services/database_helper.dart';
-import '../models/offence_model.dart';
+import 'package:latlong2/latlong.dart';
 import '../models/inspection_model.dart';
+import '../models/offence_model.dart';
+import '../services/database_helper.dart';
 import '../theme/app_theme.dart';
+import '../widgets/common_widgets.dart';
 
 class MapViewScreen extends StatefulWidget {
-  const MapViewScreen({super.key});
+  final bool embedded;
+
+  const MapViewScreen({super.key, this.embedded = false});
 
   @override
   State<MapViewScreen> createState() => _MapViewScreenState();
 }
 
 class _MapViewScreenState extends State<MapViewScreen> {
-  final LatLng _center = const LatLng(5.6037, -0.1870);
+  final LatLng _defaultCenter = const LatLng(5.5600, -0.2057);
   List<SanitationInspection> _inspections = [];
   List<Offence> _offences = [];
   String _filterType = 'ALL';
@@ -34,8 +35,7 @@ class _MapViewScreenState extends State<MapViewScreen> {
     setState(() => _isLoading = true);
     try {
       final inspections = await DatabaseHelper.instance.getInspections();
-      final offenceMaps = await DatabaseHelper.instance.queryAll('offences');
-      final offences = offenceMaps.map((e) => Offence.fromMap(e)).toList();
+      final offences = await DatabaseHelper.instance.getAllOffences();
 
       if (mounted) {
         setState(() {
@@ -44,78 +44,64 @@ class _MapViewScreenState extends State<MapViewScreen> {
           _isLoading = false;
         });
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
-  List<Marker> _getFilteredMarkers() {
-    final List<Marker> markers = [];
+  List<Marker> _buildMarkers() {
+    final markers = <Marker>[];
 
     if (_filterType == 'ALL' || _filterType == 'INSPECTIONS') {
-      markers.addAll(
-        _inspections.map((inspection) {
-          return Marker(
+      for (final inspection in _inspections) {
+        markers.add(
+          Marker(
             point: LatLng(inspection.latitude, inspection.longitude),
-            width: 44,
-            height: 44,
+            width: 40,
+            height: 40,
             child: GestureDetector(
               onTap: () => _showInspectionDetails(inspection),
               child: Container(
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF1E88E5), Color(0xFF1565C0)],
-                  ),
+                  color: AppTheme.infoColor,
                   shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 3),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF1565C0).withOpacity(0.4),
-                      blurRadius: 10,
-                      offset: const Offset(0, 3),
-                    ),
+                  border: Border.all(color: Colors.white, width: 2.5),
+                  boxShadow: const [
+                    BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0, 3)),
                   ],
                 ),
-                child: const Icon(Icons.assignment_rounded,
-                    color: Colors.white, size: 20),
+                child: const Icon(Icons.assignment_rounded, color: Colors.white, size: 18),
               ),
             ),
-          );
-        }),
-      );
+          ),
+        );
+      }
     }
 
     if (_filterType == 'ALL' || _filterType == 'OFFENCES') {
-      markers.addAll(
-        _offences.map((offence) {
-          return Marker(
+      for (final offence in _offences) {
+        markers.add(
+          Marker(
             point: LatLng(offence.latitude, offence.longitude),
-            width: 44,
-            height: 44,
+            width: 40,
+            height: 40,
             child: GestureDetector(
               onTap: () => _showOffenceDetails(offence),
               child: Container(
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFFEF5350), Color(0xFFC62828)],
-                  ),
+                  color: AppTheme.errorColor,
                   shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 3),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFFC62828).withOpacity(0.4),
-                      blurRadius: 10,
-                      offset: const Offset(0, 3),
-                    ),
+                  border: Border.all(color: Colors.white, width: 2.5),
+                  boxShadow: const [
+                    BoxShadow(color: Colors.black26, blurRadius: 8, offset: Offset(0, 3)),
                   ],
                 ),
-                child: const Icon(Icons.warning_rounded,
-                    color: Colors.white, size: 20),
+                child: const Icon(Icons.warning_rounded, color: Colors.white, size: 18),
               ),
             ),
-          );
-        }),
-      );
+          ),
+        );
+      }
     }
 
     return markers;
@@ -124,132 +110,68 @@ class _MapViewScreenState extends State<MapViewScreen> {
   void _showInspectionDetails(SanitationInspection inspection) {
     showModalBottomSheet(
       context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (_) => Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        padding: const EdgeInsets.all(24),
-        child: SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
                 width: 40,
                 height: 4,
-                margin: const EdgeInsets.only(bottom: 20),
                 decoration: BoxDecoration(
-                  color: Colors.grey.shade300,
+                  color: AppTheme.border(ctx),
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFF1E88E5), Color(0xFF1565C0)],
-                      ),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: const Icon(Icons.assignment_rounded,
-                        color: Colors.white, size: 22),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          inspection.premisesName,
-                          style: GoogleFonts.poppins(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.darkSurface,
-                          ),
+            ),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        inspection.premisesName,
+                        style: GoogleFonts.inter(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.primaryText(ctx),
                         ),
-                        Row(
-                          children: [
-                            Icon(Icons.place_rounded,
-                                size: 13, color: Colors.grey.shade400),
-                            const SizedBox(width: 4),
-                            Expanded(
-                              child: Text(
-                                inspection.address,
-                                style: GoogleFonts.poppins(
-                                  fontSize: 12,
-                                  color: Colors.grey.shade500,
-                                ),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
+                      ),
+                      Text(
+                        inspection.address,
+                        style: GoogleFonts.inter(
+                          fontSize: 12.5,
+                          color: AppTheme.secondaryText(ctx),
                         ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: (inspection.status == 'PENDING'
-                          ? AppTheme.warningColor
-                          : AppTheme.successColor)
-                      .withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  inspection.status ?? 'PENDING',
-                  style: GoogleFonts.poppins(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: inspection.status == 'PENDING'
-                        ? AppTheme.warningColor
-                        : AppTheme.successColor,
+                      ),
+                    ],
                   ),
                 ),
+                StatusBadge(status: inspection.status),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppTheme.subtleBg(ctx),
+                borderRadius: BorderRadius.circular(12),
               ),
-              const SizedBox(height: 14),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF8F9FC),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'FINDINGS',
-                      style: GoogleFonts.poppins(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.grey.shade500,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      inspection.findings,
-                      style: GoogleFonts.poppins(
-                        fontSize: 13,
-                        color: Colors.grey.shade700,
-                        height: 1.5,
-                      ),
-                    ),
-                  ],
+              child: Text(
+                inspection.findings,
+                style: GoogleFonts.inter(
+                  fontSize: 13.5,
+                  color: AppTheme.primaryText(ctx),
+                  height: 1.45,
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -258,461 +180,197 @@ class _MapViewScreenState extends State<MapViewScreen> {
   void _showOffenceDetails(Offence offence) {
     showModalBottomSheet(
       context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (_) => Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        padding: const EdgeInsets.all(24),
-        child: SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
                 width: 40,
                 height: 4,
-                margin: const EdgeInsets.only(bottom: 20),
                 decoration: BoxDecoration(
-                  color: Colors.grey.shade300,
+                  color: AppTheme.border(ctx),
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFFEF5350), Color(0xFFC62828)],
+            ),
+            const SizedBox(height: 18),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        offence.violatorName,
+                        style: GoogleFonts.inter(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.primaryText(ctx),
+                        ),
                       ),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: const Icon(Icons.warning_rounded,
-                        color: Colors.white, size: 22),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          offence.violatorName,
-                          style: GoogleFonts.poppins(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.darkSurface,
-                          ),
+                      Text(
+                        DateFormat('MMM dd, yyyy • HH:mm').format(offence.incidentDateTime),
+                        style: GoogleFonts.inter(
+                          fontSize: 12,
+                          color: AppTheme.secondaryText(ctx),
                         ),
-                        if (offence.violatorId != null &&
-                            offence.violatorId!.isNotEmpty)
-                          Text(
-                            'ID: ${offence.violatorId}',
-                            style: GoogleFonts.poppins(
-                              fontSize: 12,
-                              color: Colors.grey.shade500,
-                            ),
-                          ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: _getStatusColor(offence.status).withOpacity(0.1),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(_getStatusIcon(offence.status),
-                            size: 13,
-                            color: _getStatusColor(offence.status)),
-                        const SizedBox(width: 4),
-                        Text(
-                          offence.status,
-                          style: GoogleFonts.poppins(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: _getStatusColor(offence.status),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Icon(Icons.calendar_today_rounded,
-                      size: 12, color: Colors.grey.shade400),
-                  const SizedBox(width: 4),
-                  Text(
-                    DateFormat('MMM dd, yyyy').format(offence.incidentDateTime),
-                    style: GoogleFonts.poppins(
-                      fontSize: 11,
-                      color: Colors.grey.shade500,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF8F9FC),
-                  borderRadius: BorderRadius.circular(14),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'DESCRIPTION',
-                      style: GoogleFonts.poppins(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.grey.shade500,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      offence.description,
-                      style: GoogleFonts.poppins(
-                        fontSize: 13,
-                        color: Colors.grey.shade700,
-                        height: 1.5,
-                      ),
-                    ),
-                  ],
+                StatusBadge(status: offence.status),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppTheme.subtleBg(ctx),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                offence.description,
+                style: GoogleFonts.inter(
+                  fontSize: 13.5,
+                  color: AppTheme.primaryText(ctx),
+                  height: 1.45,
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
-  }
-
-  Color _getStatusColor(String status) {
-    switch (status) {
-      case 'APPROVED':
-        return AppTheme.successColor;
-      case 'REJECTED':
-        return AppTheme.errorColor;
-      case 'COURT_REFERRAL':
-        return const Color(0xFF7B1FA2);
-      default:
-        return AppTheme.warningColor;
-    }
-  }
-
-  IconData _getStatusIcon(String status) {
-    switch (status) {
-      case 'APPROVED':
-        return Icons.check_circle_rounded;
-      case 'REJECTED':
-        return Icons.cancel_rounded;
-      case 'COURT_REFERRAL':
-        return Icons.gavel_rounded;
-      default:
-        return Icons.hourglass_top_rounded;
-    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final markers = _buildMarkers();
+
     return Scaffold(
-      body: _isLoading
-          ? Container(
-              color: const Color(0xFFF5F7FA),
-              child: const Center(
-                child: CircularProgressIndicator(color: Color(0xFF7B1FA2)),
-              ),
-            )
-          : Stack(
+      appBar: AppBar(
+        automaticallyImplyLeading: !widget.embedded,
+        title: const Text('Sanitation Map'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: _loadData,
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppTheme.cardBg(context),
+              border: Border(bottom: BorderSide(color: AppTheme.border(context))),
+            ),
+            child: Row(
               children: [
-                // ── Full-bleed Map ──
-                FlutterMap(
-                  options: MapOptions(
-                    initialCenter: _center,
-                    initialZoom: 13.0,
-                  ),
-                  children: [
-                    TileLayer(
-                      urlTemplate:
-                          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                      userAgentPackageName:
-                          'com.example.sanitation_monitoring_app',
-                    ),
-                    MarkerLayer(markers: _getFilteredMarkers()),
-                  ],
-                ),
-
-                // ── Top Gradient Overlay ──
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  child: Container(
-                    height: 120,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          const Color(0xFF7B1FA2).withOpacity(0.85),
-                          const Color(0xFF7B1FA2).withOpacity(0.4),
-                          Colors.transparent,
-                        ],
-                      ),
-                    ),
+                Expanded(
+                  child: _buildFilterButton(
+                    'All',
+                    'ALL',
+                    _inspections.length + _offences.length,
+                    AppTheme.primaryColor,
                   ),
                 ),
-
-                // ── Back Button ──
-                Positioned(
-                  top: MediaQuery.of(context).padding.top + 8,
-                  left: 12,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(14),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                      child: Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.2),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                              color: Colors.white.withOpacity(0.3)),
-                        ),
-                        child: GestureDetector(
-                          onTap: () => Navigator.pop(context),
-                          child: const Icon(Icons.arrow_back_rounded,
-                              color: Colors.white, size: 22),
-                        ),
-                      ),
-                    ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _buildFilterButton(
+                    'Inspections',
+                    'INSPECTIONS',
+                    _inspections.length,
+                    AppTheme.infoColor,
                   ),
                 ),
-
-                // ── Title ──
-                Positioned(
-                  top: MediaQuery.of(context).padding.top + 14,
-                  left: 60,
-                  child: Text(
-                    'Hotspot Map',
-                    style: GoogleFonts.poppins(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
-                      color: Colors.white,
-                      shadows: [
-                        Shadow(
-                          color: Colors.black.withOpacity(0.3),
-                          blurRadius: 8,
-                        ),
-                      ],
-                    ),
-                  ).animate().fadeIn(),
-                ),
-
-                // ── Floating Filter Bar ──
-                Positioned(
-                  top: MediaQuery.of(context).padding.top + 56,
-                  left: 16,
-                  right: 16,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(16),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.85),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                              color: Colors.white.withOpacity(0.5)),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withOpacity(0.08),
-                              blurRadius: 20,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: _buildMapFilter(
-                                  'All', 'ALL',
-                                  _inspections.length + _offences.length,
-                                  const Color(0xFF7B1FA2)),
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: _buildMapFilter(
-                                  'Inspections', 'INSPECTIONS',
-                                  _inspections.length,
-                                  const Color(0xFF1E88E5)),
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: _buildMapFilter(
-                                  'Offences', 'OFFENCES',
-                                  _offences.length,
-                                  AppTheme.errorColor),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  )
-                      .animate()
-                      .fadeIn(duration: 400.ms, delay: 200.ms)
-                      .slideY(begin: -0.15),
-                ),
-
-                // ── Legend (bottom left) ──
-                Positioned(
-                  bottom: 90,
-                  left: 16,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(14),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                      child: Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.85),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                              color: Colors.white.withOpacity(0.5)),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            _buildLegendItem(
-                                const Color(0xFF1E88E5), 'Inspection'),
-                            const SizedBox(height: 6),
-                            _buildLegendItem(
-                                AppTheme.errorColor, 'Offence'),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ).animate(delay: 400.ms).fadeIn().slideX(begin: -0.15),
-                ),
-
-                // ── Stats (bottom right) ──
-                Positioned(
-                  bottom: 90,
-                  right: 16,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(14),
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                      child: Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.85),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                              color: Colors.white.withOpacity(0.5)),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              '${_getFilteredMarkers().length}',
-                              style: GoogleFonts.poppins(
-                                fontSize: 24,
-                                fontWeight: FontWeight.w800,
-                                color: const Color(0xFF7B1FA2),
-                              ),
-                            ),
-                            Text(
-                              'markers',
-                              style: GoogleFonts.poppins(
-                                fontSize: 11,
-                                color: Colors.grey.shade600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ).animate(delay: 400.ms).fadeIn().slideX(begin: 0.15),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _buildFilterButton(
+                    'Offences',
+                    'OFFENCES',
+                    _offences.length,
+                    AppTheme.errorColor,
+                  ),
                 ),
               ],
             ),
-      // ── FAB ──
-      floatingActionButton: Container(
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [Color(0xFF9C27B0), Color(0xFF7B1FA2)],
           ),
-          shape: BoxShape.circle,
-          boxShadow: [
-            BoxShadow(
-              color: const Color(0xFF7B1FA2).withOpacity(0.4),
-              blurRadius: 16,
-              offset: const Offset(0, 6),
-            ),
-          ],
-        ),
-        child: FloatingActionButton(
-          onPressed: _loadData,
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          child:
-              const Icon(Icons.refresh_rounded, color: Colors.white, size: 26),
-        ),
-      )
-          .animate()
-          .fadeIn(duration: 500.ms, delay: 300.ms)
-          .scale(begin: const Offset(0.8, 0.8)),
+          Expanded(
+            child: _isLoading
+                ? const Center(child: CircularProgressIndicator(color: AppTheme.primaryColor))
+                : Stack(
+                    children: [
+                      FlutterMap(
+                        options: MapOptions(
+                          initialCenter: _defaultCenter,
+                          initialZoom: 12.2,
+                        ),
+                        children: [
+                          TileLayer(
+                            urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                            userAgentPackageName: 'com.example.sanitrack',
+                          ),
+                          MarkerLayer(markers: markers),
+                        ],
+                      ),
+                      Positioned(
+                        bottom: 16,
+                        left: 16,
+                        child: AppCard(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          radius: 12,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _legendDot(AppTheme.infoColor, 'Inspection'),
+                              const SizedBox(width: 12),
+                              _legendDot(AppTheme.errorColor, 'Offence'),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
     );
   }
 
-  Widget _buildMapFilter(
-      String label, String value, int count, Color color) {
-    final isSelected = _filterType == value;
-
-    return GestureDetector(
+  Widget _buildFilterButton(String label, String value, int count, Color color) {
+    final selected = _filterType == value;
+    return InkWell(
       onTap: () => setState(() => _filterType = value),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8),
         decoration: BoxDecoration(
-          color: isSelected ? color : Colors.transparent,
+          color: selected ? color : AppTheme.subtleBg(context),
           borderRadius: BorderRadius.circular(10),
         ),
         child: Column(
-          mainAxisSize: MainAxisSize.min,
           children: [
             Text(
               '$count',
-              style: GoogleFonts.poppins(
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-                color: isSelected ? Colors.white : color,
+              style: GoogleFonts.inter(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: selected ? Colors.white : color,
               ),
             ),
             Text(
               label,
-              style: GoogleFonts.poppins(
-                fontSize: 10,
+              style: GoogleFonts.inter(
+                fontSize: 11,
                 fontWeight: FontWeight.w600,
-                color: isSelected ? Colors.white : Colors.grey.shade600,
+                color: selected ? Colors.white : AppTheme.secondaryText(context),
               ),
             ),
           ],
@@ -721,28 +379,22 @@ class _MapViewScreenState extends State<MapViewScreen> {
     );
   }
 
-  Widget _buildLegendItem(Color color, String label) {
+  Widget _legendDot(Color color, String label) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
           width: 10,
           height: 10,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: color,
-            boxShadow: [
-              BoxShadow(color: color.withOpacity(0.3), blurRadius: 4),
-            ],
-          ),
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 6),
         Text(
           label,
-          style: GoogleFonts.poppins(
-            fontSize: 11,
+          style: GoogleFonts.inter(
+            fontSize: 11.5,
             fontWeight: FontWeight.w600,
-            color: Colors.grey.shade700,
+            color: AppTheme.primaryText(context),
           ),
         ),
       ],

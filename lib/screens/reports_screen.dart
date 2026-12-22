@@ -1,77 +1,159 @@
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
-import 'package:intl/intl.dart';
-import 'package:google_fonts/google_fonts.dart';
-import 'package:flutter_animate/flutter_animate.dart';
+import '../models/inspection_model.dart';
+import '../models/offence_model.dart';
 import '../services/database_helper.dart';
 import '../theme/app_theme.dart';
+import '../widgets/common_widgets.dart';
 
 class ReportsScreen extends StatefulWidget {
-  const ReportsScreen({super.key});
+  final bool embedded;
+
+  const ReportsScreen({super.key, this.embedded = false});
 
   @override
   State<ReportsScreen> createState() => _ReportsScreenState();
 }
 
 class _ReportsScreenState extends State<ReportsScreen> {
-  DateTimeRef _startDate = DateTimeRef(DateTime.now().subtract(const Duration(days: 30)));
-  DateTimeRef _endDate = DateTimeRef(DateTime.now());
-  
+  DateTime _startDate = DateTime.now().subtract(const Duration(days: 30));
+  DateTime _endDate = DateTime.now();
+
+  List<SanitationInspection> _inspections = [];
+  List<Offence> _offences = [];
+  bool _isLoading = true;
   bool _isGenerating = false;
 
-  Future<void> _selectDate(BuildContext context, DateTimeRef dateRef) async {
+  @override
+  void initState() {
+    super.initState();
+    _loadData();
+  }
+
+  Future<void> _loadData() async {
+    setState(() => _isLoading = true);
+    try {
+      final offences =
+          await DatabaseHelper.instance.getOffencesByDateRange(_startDate, _endDate);
+      final inspections =
+          await DatabaseHelper.instance.getInspectionsByDateRange(_startDate, _endDate);
+      if (mounted) {
+        setState(() {
+          _offences = offences;
+          _inspections = inspections;
+          _isLoading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _selectDate({required bool isStart}) async {
+    final initial = isStart ? _startDate : _endDate;
     final picked = await showDatePicker(
       context: context,
-      initialDate: dateRef.value,
+      initialDate: initial,
       firstDate: DateTime(2020),
-      lastDate: DateTime.now(),
+      lastDate: DateTime.now().add(const Duration(days: 30)),
     );
-    if (picked != null && picked != dateRef.value) {
-      setState(() {
-        dateRef.value = picked;
-      });
-    }
+    if (picked == null) return;
+
+    setState(() {
+      if (isStart) {
+        _startDate = picked;
+        if (_endDate.isBefore(_startDate)) {
+          _endDate = _startDate;
+        }
+      } else {
+        _endDate = picked;
+        if (_startDate.isAfter(_endDate)) {
+          _startDate = _endDate;
+        }
+      }
+    });
+    _loadData();
   }
 
   Future<void> _generatePdf() async {
     setState(() => _isGenerating = true);
-    
     try {
       final pdf = pw.Document();
-      final offences = await DatabaseHelper.instance.getOffencesByDateRange(_startDate.value, _endDate.value);
-      final inspections = await DatabaseHelper.instance.getInspectionsByDateRange(_startDate.value, _endDate.value);
+      final fmt = DateFormat('yyyy-MM-dd');
 
       pdf.addPage(
         pw.MultiPage(
           pageFormat: PdfPageFormat.a4,
-          build: (context) => [
+          build: (_) => [
             pw.Header(
               level: 0,
-              child: pw.Text('Sanitation Monitoring Report', style: pw.TextStyle(fontSize: 24, fontWeight: pw.FontWeight.bold)),
+              child: pw.Text(
+                'SaniTrack Sanitation Monitoring Report',
+                style: pw.TextStyle(fontSize: 22, fontWeight: pw.FontWeight.bold),
+              ),
             ),
             pw.Paragraph(
-              text: 'Date Range: ${DateFormat('yyyy-MM-dd').format(_startDate.value)} to ${DateFormat('yyyy-MM-dd').format(_endDate.value)}',
+              text: 'Reporting Period: ${fmt.format(_startDate)} to ${fmt.format(_endDate)}',
             ),
-            pw.SizedBox(height: 20),
-            
-            pw.Header(level: 1, child: pw.Text('Summary')),
-            pw.Text('Total Inspections: ${inspections.length}'),
-            pw.Text('Total Offences Recorded: ${offences.length}'),
-            pw.Text('Approved Cases: ${offences.where((o) => o.status == "APPROVED").length}'),
-            
-            pw.SizedBox(height: 20),
+            pw.SizedBox(height: 12),
+            pw.Header(level: 1, child: pw.Text('Executive Summary')),
+            pw.Bullet(text: 'Total Inspections: ${_inspections.length}'),
+            pw.Bullet(
+              text:
+                  'Completed Inspections: ${_inspections.where((i) => i.status == "COMPLETED").length}',
+            ),
+            pw.Bullet(text: 'Total Offences Recorded: ${_offences.length}'),
+            pw.Bullet(
+              text: 'Pending Review: ${_offences.where((o) => o.status == "PENDING").length}',
+            ),
+            pw.Bullet(
+              text: 'Approved Cases: ${_offences.where((o) => o.status == "APPROVED").length}',
+            ),
+            pw.Bullet(
+              text:
+                  'Court Referrals: ${_offences.where((o) => o.status == "COURT_REFERRAL").length}',
+            ),
+            pw.SizedBox(height: 16),
+            pw.Header(level: 1, child: pw.Text('Inspections Detail')),
+            if (_inspections.isEmpty)
+              pw.Paragraph(text: 'No inspections recorded in this date range.')
+            else
+              pw.TableHelper.fromTextArray(
+                headers: const ['Date', 'Premises', 'Address', 'Status'],
+                data: _inspections
+                    .map(
+                      (i) => [
+                        fmt.format(i.inspectionDateTime),
+                        i.premisesName,
+                        i.address,
+                        i.status,
+                      ],
+                    )
+                    .toList(),
+              ),
+            pw.SizedBox(height: 16),
             pw.Header(level: 1, child: pw.Text('Offences Detail')),
-            pw.TableHelper.fromTextArray(
-              headers: ['Date', 'Violator', 'Description', 'Status'],
-              data: offences.map((o) => [
-                DateFormat('yyyy-MM-dd').format(o.incidentDateTime),
-                o.violatorName,
-                o.description,
-                o.status
-              ]).toList(),
-            ),
+            if (_offences.isEmpty)
+              pw.Paragraph(text: 'No offences recorded in this date range.')
+            else
+              pw.TableHelper.fromTextArray(
+                headers: const ['Date', 'Violator', 'Description', 'Status'],
+                data: _offences
+                    .map(
+                      (o) => [
+                        fmt.format(o.incidentDateTime),
+                        o.violatorName,
+                        o.description,
+                        o.status,
+                      ],
+                    )
+                    .toList(),
+              ),
           ],
         ),
       );
@@ -81,209 +163,319 @@ class _ReportsScreenState extends State<ReportsScreen> {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error generating PDF: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error generating PDF: $e'),
+            backgroundColor: AppTheme.errorColor,
+          ),
+        );
       }
     } finally {
-      if (mounted) {
-        setState(() => _isGenerating = false);
-      }
+      if (mounted) setState(() => _isGenerating = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final pendingCount = _offences.where((o) => o.status == 'PENDING').length;
+    final approvedCount = _offences.where((o) => o.status == 'APPROVED').length;
+    final courtCount = _offences.where((o) => o.status == 'COURT_REFERRAL').length;
+    final rejectedCount = _offences.where((o) => o.status == 'REJECTED').length;
+    final completedInspections =
+        _inspections.where((i) => i.status == 'COMPLETED').length;
+
     return Scaffold(
-      backgroundColor: AppTheme.surfaceColor,
       appBar: AppBar(
-        backgroundColor: AppTheme.primaryColor,
-        foregroundColor: Colors.white,
-        title: Text(
-          'Generate Reports',
-          style: GoogleFonts.poppins(fontWeight: FontWeight.w700),
-        ),
-        elevation: 0,
+        automaticallyImplyLeading: !widget.embedded,
+        title: const Text('Reports & Analytics'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: _loadData,
+          ),
+        ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+      body: RefreshIndicator(
+        onRefresh: _loadData,
+        color: AppTheme.primaryColor,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
           children: [
-            // Header Card
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                gradient: AppTheme.primaryGradient,
-                borderRadius: BorderRadius.circular(16),
-              ),
+            // Date Range selector
+            AppCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.2),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: const Icon(Icons.description, color: Colors.white, size: 28),
-                  ),
+                  const SectionHeader(title: 'Reporting Period'),
                   const SizedBox(height: 12),
-                  Text(
-                    'Sanitation Report Generator',
-                    style: GoogleFonts.poppins(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Generate detailed PDF reports of inspections and offences',
-                    style: GoogleFonts.poppins(
-                      fontSize: 13,
-                      color: Colors.white70,
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _buildDateButton(
+                          label: 'Start Date',
+                          date: _startDate,
+                          onTap: () => _selectDate(isStart: true),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _buildDateButton(
+                          label: 'End Date',
+                          date: _endDate,
+                          onTap: () => _selectDate(isStart: false),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ).animate().slideY(begin: 0.2, end: 0).fadeIn(),
-            const SizedBox(height: 24),
-
-            // Date Range Card
-            Text(
-              'Select Date Range',
-              style: GoogleFonts.poppins(
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                color: AppTheme.darkSurface,
-              ),
             ),
-            const SizedBox(height: 12),
-            Card(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-              elevation: 2,
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  children: [
-                    InkWell(
-                      onTap: () => _selectDate(context, _startDate),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                        decoration: BoxDecoration(
-                          border: Border.all(color: AppTheme.primaryColor.withOpacity(0.5)),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(Icons.calendar_today, color: AppTheme.primaryColor),
-                            const SizedBox(width: 12),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Start Date',
-                                  style: GoogleFonts.poppins(fontSize: 12, color: Colors.grey[600]),
-                                ),
-                                Text(
-                                  DateFormat('MMM dd, yyyy').format(_startDate.value),
-                                  style: GoogleFonts.poppins(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppTheme.primaryColor,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const Spacer(),
-                            Icon(Icons.arrow_forward, color: AppTheme.primaryColor),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    InkWell(
-                      onTap: () => _selectDate(context, _endDate),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                        decoration: BoxDecoration(
-                          border: Border.all(color: AppTheme.primaryColor.withOpacity(0.5)),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(Icons.calendar_today, color: AppTheme.primaryColor),
-                            const SizedBox(width: 12),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'End Date',
-                                  style: GoogleFonts.poppins(fontSize: 12, color: Colors.grey[600]),
-                                ),
-                                Text(
-                                  DateFormat('MMM dd, yyyy').format(_endDate.value),
-                                  style: GoogleFonts.poppins(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppTheme.primaryColor,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const Spacer(),
-                            Icon(Icons.arrow_forward, color: AppTheme.primaryColor),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+
+            const SizedBox(height: 16),
+
+            if (_isLoading)
+              const SizedBox(
+                height: 200,
+                child: Center(child: CircularProgressIndicator(color: AppTheme.primaryColor)),
+              )
+            else ...[
+              GridView.count(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                crossAxisCount: 2,
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 12,
+                childAspectRatio: 1.55,
+                children: [
+                  MetricCard(
+                    title: 'Inspections',
+                    value: '${_inspections.length}',
+                    icon: Icons.assignment_outlined,
+                    color: AppTheme.infoColor,
+                  ),
+                  MetricCard(
+                    title: 'Completed',
+                    value: '$completedInspections',
+                    icon: Icons.check_circle_outline_rounded,
+                    color: AppTheme.successColor,
+                  ),
+                  MetricCard(
+                    title: 'Offences',
+                    value: '${_offences.length}',
+                    icon: Icons.warning_amber_rounded,
+                    color: AppTheme.errorColor,
+                  ),
+                  MetricCard(
+                    title: 'Court Referrals',
+                    value: '$courtCount',
+                    icon: Icons.gavel_rounded,
+                    color: AppTheme.courtColor,
+                  ),
+                ],
               ),
-            ).animate(delay: 100.ms).slideY(begin: 0.2, end: 0).fadeIn(),
 
-            const SizedBox(height: 32),
+              const SizedBox(height: 16),
 
-            // Generate Button
-            SizedBox(
-              width: double.infinity,
-              height: 56,
-              child: _isGenerating
-                  ? Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
+              AppCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SectionHeader(title: 'Offences by Status'),
+                    const SizedBox(height: 16),
+                    if (_offences.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 28),
+                        child: Center(
+                          child: Text(
+                            'No offences in selected date range.',
+                            style: GoogleFonts.inter(
+                              fontSize: 13,
+                              color: AppTheme.secondaryText(context),
+                            ),
+                          ),
+                        ),
+                      )
+                    else
+                      Row(
                         children: [
-                          const CircularProgressIndicator(color: AppTheme.primaryColor),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Generating PDF...',
-                            style: GoogleFonts.poppins(color: Colors.grey[600]),
+                          SizedBox(
+                            height: 150,
+                            width: 150,
+                            child: PieChart(
+                              PieChartData(
+                                sectionsSpace: 2,
+                                centerSpaceRadius: 34,
+                                sections: [
+                                  if (pendingCount > 0)
+                                    PieChartSectionData(
+                                      value: pendingCount.toDouble(),
+                                      color: AppTheme.warningColor,
+                                      title: '$pendingCount',
+                                      radius: 30,
+                                      titleStyle: GoogleFonts.inter(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  if (approvedCount > 0)
+                                    PieChartSectionData(
+                                      value: approvedCount.toDouble(),
+                                      color: AppTheme.successColor,
+                                      title: '$approvedCount',
+                                      radius: 30,
+                                      titleStyle: GoogleFonts.inter(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  if (courtCount > 0)
+                                    PieChartSectionData(
+                                      value: courtCount.toDouble(),
+                                      color: AppTheme.courtColor,
+                                      title: '$courtCount',
+                                      radius: 30,
+                                      titleStyle: GoogleFonts.inter(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  if (rejectedCount > 0)
+                                    PieChartSectionData(
+                                      value: rejectedCount.toDouble(),
+                                      color: AppTheme.errorColor,
+                                      title: '$rejectedCount',
+                                      radius: 30,
+                                      titleStyle: GoogleFonts.inter(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 20),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                _legendRow('Pending', pendingCount, AppTheme.warningColor),
+                                const SizedBox(height: 8),
+                                _legendRow('Approved', approvedCount, AppTheme.successColor),
+                                const SizedBox(height: 8),
+                                _legendRow('Court', courtCount, AppTheme.courtColor),
+                                const SizedBox(height: 8),
+                                _legendRow('Rejected', rejectedCount, AppTheme.errorColor),
+                              ],
+                            ),
                           ),
                         ],
                       ),
-                    )
-                  : ElevatedButton.icon(
-                      onPressed: _generatePdf,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppTheme.primaryColor,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                        elevation: 2,
-                      ),
-                      icon: const Icon(Icons.picture_as_pdf),
-                      label: Text(
-                        'Generate PDF Report',
-                        style: GoogleFonts.poppins(fontSize: 16, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-            ).animate(delay: 200.ms).slideY(begin: 0.2, end: 0).fadeIn(),
+                  ],
+                ),
+              ),
+
+              const SizedBox(height: 20),
+
+              SizedBox(
+                height: 52,
+                child: ElevatedButton.icon(
+                  onPressed: _isGenerating ? null : _generatePdf,
+                  icon: _isGenerating
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.picture_as_pdf_outlined, size: 20),
+                  label: Text(_isGenerating ? 'Preparing PDF...' : 'Generate PDF Report'),
+                ),
+              ),
+            ],
+            const SizedBox(height: 24),
           ],
         ),
       ),
     );
   }
-}
 
-class DateTimeRef {
-  DateTime value;
-  DateTimeRef(this.value);
+  Widget _buildDateButton({
+    required String label,
+    required DateTime date,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        decoration: BoxDecoration(
+          color: AppTheme.subtleBg(context),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppTheme.border(context)),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.calendar_today_outlined, size: 16, color: AppTheme.primaryColor),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: GoogleFonts.inter(
+                      fontSize: 10.5,
+                      color: AppTheme.mutedText(context),
+                    ),
+                  ),
+                  Text(
+                    DateFormat('MMM dd, yyyy').format(date),
+                    style: GoogleFonts.inter(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.primaryText(context),
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _legendRow(String label, int count, Color color) {
+    return Row(
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(3)),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            label,
+            style: GoogleFonts.inter(fontSize: 12.5, color: AppTheme.secondaryText(context)),
+          ),
+        ),
+        Text(
+          '$count',
+          style: GoogleFonts.inter(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: AppTheme.primaryText(context),
+          ),
+        ),
+      ],
+    );
+  }
 }

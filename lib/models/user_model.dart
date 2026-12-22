@@ -1,7 +1,23 @@
 enum UserRole {
+  // ignore: constant_identifier_names
   ADMIN,
+  // ignore: constant_identifier_names
   OFFICER,
+  // ignore: constant_identifier_names
   SUPERVISOR,
+}
+
+extension UserRoleExtension on UserRole {
+  String get displayName {
+    switch (this) {
+      case UserRole.ADMIN:
+        return 'Admin';
+      case UserRole.SUPERVISOR:
+        return 'Supervisor';
+      case UserRole.OFFICER:
+        return 'Officer';
+    }
+  }
 }
 
 class User {
@@ -23,6 +39,26 @@ class User {
     this.patrolArea,
   });
 
+  User copyWith({
+    String? id,
+    String? fullName,
+    String? email,
+    String? password,
+    String? phoneNumber,
+    UserRole? role,
+    String? patrolArea,
+  }) {
+    return User(
+      id: id ?? this.id,
+      fullName: fullName ?? this.fullName,
+      email: email ?? this.email,
+      password: password ?? this.password,
+      phoneNumber: phoneNumber ?? this.phoneNumber,
+      role: role ?? this.role,
+      patrolArea: patrolArea ?? this.patrolArea,
+    );
+  }
+
   Map<String, dynamic> toMap() {
     return {
       if (id != null) 'id': id,
@@ -32,7 +68,7 @@ class User {
       if (password != null) 'password': password,
       'phoneNumber': phoneNumber,
       'phone_number': phoneNumber,
-      'role': role.toString().split('.').last,
+      'role': role.name,
       'patrolArea': patrolArea,
       'patrol_area': patrolArea,
     };
@@ -44,7 +80,7 @@ class User {
       'full_name': fullName,
       'email': email,
       'phone_number': phoneNumber,
-      'role': role.toString().split('.').last,
+      'role': role.name,
       'patrol_area': patrolArea,
     };
   }
@@ -62,7 +98,7 @@ class User {
       password: map['password']?.toString(),
       phoneNumber: map['phone_number'] ?? map['phoneNumber'],
       role: UserRole.values.firstWhere(
-        (e) => e.toString().split('.').last.toUpperCase() == (map['role'] ?? '').toString().toUpperCase(),
+        (e) => e.name.toUpperCase() == (map['role'] ?? '').toString().toUpperCase(),
         orElse: () => UserRole.OFFICER,
       ),
       patrolArea: map['patrol_area'] ?? map['patrolArea'],
