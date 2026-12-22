@@ -111,9 +111,13 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
           ),
         ),
       ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => FocusScope.of(context).unfocus(),
+        child: SafeArea(
+          child: SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 440),
@@ -326,6 +330,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
               ).animate().fadeIn(delay: 140.ms).slideY(begin: 0.04),
             ),
           ),
+        ),
         ),
       ),
     );

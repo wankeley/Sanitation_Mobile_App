@@ -24,6 +24,7 @@ class OfficerDashboardScreen extends StatefulWidget {
 
 class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
   int _selectedTab = 0;
+  bool? _patrolPreferList;
   int _inspectionsCompleted = 0;
   int _inspectionsPending = 0;
   int _offencesReported = 0;
@@ -36,12 +37,23 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
   @override
   void initState() {
     super.initState();
+    DatabaseHelper.instance.dataRevision.addListener(_onDataChanged);
     _loadStats();
   }
 
-  Future<void> _loadStats() async {
+  @override
+  void dispose() {
+    DatabaseHelper.instance.dataRevision.removeListener(_onDataChanged);
+    super.dispose();
+  }
+
+  void _onDataChanged() {
+    _loadStats(silent: true);
+  }
+
+  Future<void> _loadStats({bool silent = false}) async {
     if (!mounted) return;
-    setState(() => _isLoading = true);
+    if (!silent) setState(() => _isLoading = true);
     try {
       final user = Provider.of<UserProvider>(context, listen: false).currentUser;
       final officerId = user?.id ?? '';
@@ -73,7 +85,7 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
           _isLoading = false;
         });
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) setState(() => _isLoading = false);
     }
   }
@@ -95,7 +107,14 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const NotificationsScreen()),
-    ).then((_) => _loadStats());
+    );
+  }
+
+  void _goToPatrol({bool? listMode}) {
+    setState(() {
+      _patrolPreferList = listMode;
+      _selectedTab = 2;
+    });
   }
 
   @override
@@ -103,7 +122,7 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
     final pages = [
       _buildHomeTab(context),
       const MyCasesScreen(embedded: true),
-      const PatrolAreaScreen(embedded: true),
+      PatrolAreaScreen(embedded: true, preferListView: _patrolPreferList),
       const ProfileScreen(embedded: true),
     ];
 
@@ -116,8 +135,10 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
         child: NavigationBar(
           selectedIndex: _selectedTab,
           onDestinationSelected: (index) {
-            setState(() => _selectedTab = index);
-            if (index == 0) _loadStats();
+            setState(() {
+              _selectedTab = index;
+              if (index != 2) _patrolPreferList = null;
+            });
           },
           destinations: const [
             NavigationDestination(
@@ -147,9 +168,12 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
   }
 
   Widget _buildHomeTab(BuildContext context) {
-    final user = Provider.of<UserProvider>(context).currentUser;
+    final userProvider = Provider.of<UserProvider>(context);
+    final settings = Provider.of<SettingsProvider>(context);
+    final user = userProvider.currentUser;
     final firstName = (user?.fullName ?? 'Officer').split(' ').first;
-    final isDemo = Provider.of<UserProvider>(context).isDemoMode;
+    final isDemo = userProvider.isDemoMode;
+    final showBadge = settings.notificationsEnabled && _unreadNotificationCount > 0;
 
     return Scaffold(
       appBar: AppBar(
@@ -191,13 +215,19 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
         ),
         actions: [
           IconButton(
-            tooltip: 'Notifications',
+            tooltip: settings.notificationsEnabled
+                ? 'Notifications'
+                : 'Notifications (muted)',
             onPressed: _openNotifications,
             icon: Stack(
               clipBehavior: Clip.none,
               children: [
-                const Icon(Icons.notifications_none_rounded),
-                if (_unreadNotificationCount > 0)
+                Icon(
+                  settings.notificationsEnabled
+                      ? Icons.notifications_none_rounded
+                      : Icons.notifications_off_outlined,
+                ),
+                if (showBadge)
                   Positioned(
                     right: -3,
                     top: -3,
@@ -312,13 +342,14 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
                       value: '$_inspectionsCompleted',
                       icon: Icons.check_circle_outline_rounded,
                       color: AppTheme.successColor,
+                      onTap: () => _goToPatrol(listMode: true),
                     ),
                     MetricCard(
                       title: 'Active / Planned',
                       value: '$_inspectionsPending',
                       icon: Icons.schedule_rounded,
                       color: AppTheme.warningColor,
-                      onTap: () => setState(() => _selectedTab = 2),
+                      onTap: () => _goToPatrol(listMode: false),
                     ),
                     MetricCard(
                       title: 'Offences Filed',
@@ -332,6 +363,7 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
                       value: '$_totalInspections',
                       icon: Icons.assignment_outlined,
                       color: AppTheme.infoColor,
+                      onTap: () => _goToPatrol(listMode: true),
                     ),
                   ],
                 ),
@@ -397,7 +429,7 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
                         Navigator.push(
                           context,
                           MaterialPageRoute(builder: (_) => const OffenceReportScreen()),
-                        ).then((_) => _loadStats());
+                        );
                       },
                     ),
                   ),
@@ -413,7 +445,7 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
                         Navigator.push(
                           context,
                           MaterialPageRoute(builder: (_) => const InspectionFormScreen()),
-                        ).then((_) => _loadStats());
+                        );
                       },
                     ),
                   ),
@@ -424,8 +456,8 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
                 const SizedBox(height: 24),
                 SectionHeader(
                   title: 'Assigned Inspections',
-                  actionLabel: 'View Map',
-                  onAction: () => setState(() => _selectedTab = 2),
+                  actionLabel: 'View Patrol',
+                  onAction: () => _goToPatrol(),
                 ),
                 const SizedBox(height: 10),
                 ..._upcomingInspections.map((inspection) {
@@ -438,7 +470,7 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
                         MaterialPageRoute(
                           builder: (_) => InspectionFormScreen(existingInspection: inspection),
                         ),
-                      ).then((_) => _loadStats());
+                      );
                     },
                     child: Row(
                       children: [
@@ -488,7 +520,7 @@ class _OfficerDashboardScreenState extends State<OfficerDashboardScreen> {
                 }),
               ],
 
-              if (_recentNotifications.isNotEmpty) ...[
+              if (settings.notificationsEnabled && _recentNotifications.isNotEmpty) ...[
                 const SizedBox(height: 22),
                 SectionHeader(
                   title: 'Recent Activity',

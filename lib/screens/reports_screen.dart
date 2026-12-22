@@ -29,14 +29,37 @@ class _ReportsScreenState extends State<ReportsScreen> {
   bool _isLoading = true;
   bool _isGenerating = false;
 
+  int _presetDays = 30;
+
   @override
   void initState() {
     super.initState();
+    DatabaseHelper.instance.dataRevision.addListener(_onDataChanged);
     _loadData();
   }
 
-  Future<void> _loadData() async {
-    setState(() => _isLoading = true);
+  @override
+  void dispose() {
+    DatabaseHelper.instance.dataRevision.removeListener(_onDataChanged);
+    super.dispose();
+  }
+
+  void _onDataChanged() {
+    _loadData(silent: true);
+  }
+
+  void _applyPreset(int days) {
+    final now = DateTime.now();
+    setState(() {
+      _presetDays = days;
+      _endDate = now;
+      _startDate = days == 0 ? DateTime(2020) : now.subtract(Duration(days: days));
+    });
+    _loadData();
+  }
+
+  Future<void> _loadData({bool silent = false}) async {
+    if (!silent) setState(() => _isLoading = true);
     try {
       final offences =
           await DatabaseHelper.instance.getOffencesByDateRange(_startDate, _endDate);
@@ -65,6 +88,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
     if (picked == null) return;
 
     setState(() {
+      _presetDays = -1;
       if (isStart) {
         _startDate = picked;
         if (_endDate.isBefore(_startDate)) {
@@ -208,6 +232,21 @@ class _ReportsScreenState extends State<ReportsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const SectionHeader(title: 'Reporting Period'),
+                  const SizedBox(height: 10),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _buildPresetChip('7 Days', 7),
+                        const SizedBox(width: 8),
+                        _buildPresetChip('30 Days', 30),
+                        const SizedBox(width: 8),
+                        _buildPresetChip('90 Days', 90),
+                        const SizedBox(width: 8),
+                        _buildPresetChip('All Time', 0),
+                      ],
+                    ),
+                  ),
                   const SizedBox(height: 12),
                   Row(
                     children: [
@@ -401,6 +440,28 @@ class _ReportsScreenState extends State<ReportsScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildPresetChip(String label, int days) {
+    final selected = _presetDays == days;
+    return ChoiceChip(
+      selected: selected,
+      showCheckmark: false,
+      label: Text(
+        label,
+        style: GoogleFonts.inter(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+          color: selected ? Colors.white : AppTheme.secondaryText(context),
+        ),
+      ),
+      selectedColor: AppTheme.primaryColor,
+      backgroundColor: AppTheme.subtleBg(context),
+      side: BorderSide(
+        color: selected ? AppTheme.primaryColor : AppTheme.border(context),
+      ),
+      onSelected: (_) => _applyPreset(days),
     );
   }
 

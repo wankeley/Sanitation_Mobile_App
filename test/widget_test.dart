@@ -6,6 +6,7 @@ import 'package:sanitrack/models/inspection_model.dart';
 import 'package:sanitrack/models/issue_model.dart';
 import 'package:sanitrack/models/offence_model.dart';
 import 'package:sanitrack/models/user_model.dart';
+import 'package:sanitrack/screens/inspection_form_screen.dart';
 import 'package:sanitrack/screens/officer_dashboard_screen.dart';
 import 'package:sanitrack/screens/supervisor_dashboard_screen.dart';
 import 'package:sanitrack/services/database_helper.dart';
@@ -42,6 +43,40 @@ void main() {
       expect(user, isNotNull);
       expect(DatabaseHelper.instance.isDemoMode, isTrue);
       expect(user!.id, DemoDataService.demoOfficerId);
+    });
+
+    test('login with demo email and wrong password gives friendly error', () async {
+      expect(
+        () => DatabaseHelper.instance.login(
+          DemoDataService.demoOfficerEmail,
+          'wrongpass',
+        ),
+        throwsA(
+          predicate((e) => e.toString().contains('Incorrect password for demo account')),
+        ),
+      );
+    });
+
+    test('dataRevision increments on mutations and resetDemoData restores baseline', () async {
+      await DatabaseHelper.instance.loginAsDemo(UserRole.OFFICER);
+      final beforeRev = DatabaseHelper.instance.dataRevision.value;
+      final baselineCount = await DatabaseHelper.instance.getTotalOffenceCount();
+
+      await DatabaseHelper.instance.insertOffence(
+        Offence(
+          violatorName: 'Reactive Sync Test',
+          description: 'Verifying live cross-tab synchronization.',
+          incidentDateTime: DateTime.now(),
+          latitude: 5.55,
+          longitude: -0.20,
+          reportedBy: DemoDataService.demoOfficerId,
+        ),
+      );
+      expect(DatabaseHelper.instance.dataRevision.value, greaterThan(beforeRev));
+      expect(await DatabaseHelper.instance.getTotalOffenceCount(), baselineCount + 1);
+
+      DatabaseHelper.instance.resetDemoData();
+      expect(await DatabaseHelper.instance.getTotalOffenceCount(), baselineCount);
     });
 
     test('supports full inspection lifecycle in demo mode', () async {
@@ -206,6 +241,51 @@ void main() {
 
       expect(find.byType(SupervisorDashboardScreen), findsOneWidget);
       expect(find.text('Switch to Officer'), findsOneWidget);
+    });
+
+    testWidgets('completing a PLANNED inspection separates assignment brief from findings', (tester) async {
+      final userProvider = UserProvider();
+      final officer = await DatabaseHelper.instance.loginAsDemo(UserRole.OFFICER);
+      userProvider.setUser(officer);
+
+      final planned = SanitationInspection(
+        id: 'planned-test-1',
+        premisesName: 'Osu Night Market',
+        address: 'Oxford St, Osu',
+        latitude: 5.556,
+        longitude: -0.181,
+        inspectionDateTime: DateTime.now(),
+        findings: 'Check drainage outlets behind food stalls.',
+        photoPaths: const [],
+        inspectorId: officer.id!,
+        status: 'PLANNED',
+      );
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: userProvider),
+            ChangeNotifierProvider(create: (_) => SettingsProvider()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: InspectionFormScreen(existingInspection: planned),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Assignment brief is displayed as read-only instructions, while Detailed Findings starts blank.
+      expect(find.text('ASSIGNMENT INSTRUCTIONS'), findsOneWidget);
+      expect(find.text('Check drainage outlets behind food stalls.'), findsOneWidget);
+
+      await tester.drag(find.byType(ListView), const Offset(0, -450));
+      await tester.pumpAndSettle();
+
+      final findingsField = tester.widget<TextFormField>(
+        find.widgetWithText(TextFormField, 'Detailed Findings'),
+      );
+      expect(findingsField.controller?.text, isEmpty);
     });
   });
 }

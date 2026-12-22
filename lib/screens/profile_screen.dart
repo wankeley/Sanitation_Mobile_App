@@ -323,7 +323,7 @@ class ProfileScreen extends StatelessWidget {
           const SectionHeader(title: 'Preferences & Tools'),
           const SizedBox(height: 10),
 
-          if (userProvider.isDemoMode)
+          if (userProvider.isDemoMode) ...[
             _buildMenuTile(
               context,
               icon: Icons.swap_horiz_rounded,
@@ -332,6 +332,29 @@ class ProfileScreen extends StatelessWidget {
               subtitle: 'Preview the other role with local sample data',
               onTap: () => userProvider.switchDemoRole(),
             ),
+            _buildMenuTile(
+              context,
+              icon: Icons.restart_alt_rounded,
+              iconColor: AppTheme.warningColor,
+              title: 'Reset Demo Data',
+              subtitle: 'Restore sample inspections, cases, and notifications',
+              onTap: () async {
+                DatabaseHelper.instance.resetDemoData();
+                if (user != null) {
+                  final refreshed = await DatabaseHelper.instance.loginAsDemo(user.role);
+                  userProvider.updateCurrentUser(refreshed);
+                }
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Demo sample data restored.'),
+                      backgroundColor: AppTheme.successColor,
+                    ),
+                  );
+                }
+              },
+            ),
+          ],
 
           if (isSupervisor)
             _buildMenuTile(

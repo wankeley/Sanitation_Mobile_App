@@ -94,8 +94,12 @@ class _SendSMSScreenState extends State<SendSMSScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Send SMS Notice')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => FocusScope.of(context).unfocus(),
+        child: ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.all(16),
         children: [
           AppCard(
             child: Row(
@@ -208,6 +212,7 @@ class _SendSMSScreenState extends State<SendSMSScreen> {
             ),
           ),
         ],
+        ),
       ),
     );
   }

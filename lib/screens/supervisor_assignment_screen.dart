@@ -20,6 +20,7 @@ class _SupervisorAssignmentScreenState extends State<SupervisorAssignmentScreen>
   final _premisesNameController = TextEditingController();
   final _addressController = TextEditingController();
   final _notesController = TextEditingController();
+  final _mapController = MapController();
   LatLng _selectedLocation = const LatLng(5.5600, -0.2057);
   List<User> _officers = [];
   User? _selectedOfficer;
@@ -34,6 +35,7 @@ class _SupervisorAssignmentScreenState extends State<SupervisorAssignmentScreen>
 
   @override
   void dispose() {
+    _mapController.dispose();
     _premisesNameController.dispose();
     _addressController.dispose();
     _notesController.dispose();
@@ -120,10 +122,14 @@ class _SupervisorAssignmentScreenState extends State<SupervisorAssignmentScreen>
       appBar: AppBar(title: const Text('Assign Inspection')),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator(color: AppTheme.primaryColor))
-          : Form(
-              key: _formKey,
-              child: ListView(
-                padding: const EdgeInsets.all(16),
+          : GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: () => FocusScope.of(context).unfocus(),
+              child: Form(
+                key: _formKey,
+                child: ListView(
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: const EdgeInsets.all(16),
                 children: [
                   AppCard(
                     child: Column(
@@ -188,30 +194,58 @@ class _SupervisorAssignmentScreenState extends State<SupervisorAssignmentScreen>
                           borderRadius: BorderRadius.circular(14),
                           child: SizedBox(
                             height: 200,
-                            child: FlutterMap(
-                              options: MapOptions(
-                                initialCenter: _selectedLocation,
-                                initialZoom: 12.5,
-                                onTap: (_, point) => setState(() => _selectedLocation = point),
-                              ),
+                            child: Stack(
                               children: [
-                                TileLayer(
-                                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                                  userAgentPackageName: 'com.example.sanitrack',
-                                ),
-                                MarkerLayer(
-                                  markers: [
-                                    Marker(
-                                      point: _selectedLocation,
-                                      width: 44,
-                                      height: 44,
-                                      child: const Icon(
-                                        Icons.location_on_rounded,
-                                        color: AppTheme.warningColor,
-                                        size: 40,
-                                      ),
+                                FlutterMap(
+                                  mapController: _mapController,
+                                  options: MapOptions(
+                                    initialCenter: _selectedLocation,
+                                    initialZoom: 12.5,
+                                    onTap: (_, point) =>
+                                        setState(() => _selectedLocation = point),
+                                  ),
+                                  children: [
+                                    TileLayer(
+                                      urlTemplate:
+                                          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                                      userAgentPackageName: 'com.example.sanitrack',
+                                    ),
+                                    MarkerLayer(
+                                      markers: [
+                                        Marker(
+                                          point: _selectedLocation,
+                                          width: 44,
+                                          height: 44,
+                                          child: const Icon(
+                                            Icons.location_on_rounded,
+                                            color: AppTheme.warningColor,
+                                            size: 40,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ],
+                                ),
+                                Positioned(
+                                  top: 10,
+                                  right: 10,
+                                  child: Material(
+                                    color: AppTheme.cardBg(context).withValues(alpha: 0.92),
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(8),
+                                      onTap: () =>
+                                          _mapController.move(_selectedLocation, 12.5),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(7),
+                                        child: Icon(
+                                          Icons.my_location_rounded,
+                                          size: 18,
+                                          color: AppTheme.primaryText(context),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               ],
                             ),
@@ -338,6 +372,7 @@ class _SupervisorAssignmentScreenState extends State<SupervisorAssignmentScreen>
 
                   const SizedBox(height: 24),
                 ],
+              ),
               ),
             ),
     );

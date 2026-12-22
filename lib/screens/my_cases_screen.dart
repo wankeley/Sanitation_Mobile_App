@@ -28,11 +28,22 @@ class _MyCasesScreenState extends State<MyCasesScreen> {
   @override
   void initState() {
     super.initState();
+    DatabaseHelper.instance.dataRevision.addListener(_onDataChanged);
     _loadCases();
   }
 
-  Future<void> _loadCases() async {
-    setState(() => _isLoading = true);
+  @override
+  void dispose() {
+    DatabaseHelper.instance.dataRevision.removeListener(_onDataChanged);
+    super.dispose();
+  }
+
+  void _onDataChanged() {
+    _loadCases(silent: true);
+  }
+
+  Future<void> _loadCases({bool silent = false}) async {
+    if (!silent) setState(() => _isLoading = true);
     try {
       final user = Provider.of<UserProvider>(context, listen: false).currentUser;
       final List<Offence> cases = (user != null && user.id != null)
@@ -124,13 +135,31 @@ class _MyCasesScreenState extends State<MyCasesScreen> {
                 ],
               ),
               const SizedBox(height: 12),
-              Row(
+              Wrap(
+                spacing: 14,
+                runSpacing: 6,
                 children: [
-                  Icon(Icons.calendar_today_outlined, size: 13, color: AppTheme.mutedText(ctx)),
-                  const SizedBox(width: 6),
-                  Text(
-                    DateFormat('MMM dd, yyyy • HH:mm').format(offence.incidentDateTime),
-                    style: GoogleFonts.inter(fontSize: 12, color: AppTheme.secondaryText(ctx)),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.calendar_today_outlined, size: 13, color: AppTheme.mutedText(ctx)),
+                      const SizedBox(width: 5),
+                      Text(
+                        DateFormat('MMM dd, yyyy • HH:mm').format(offence.incidentDateTime),
+                        style: GoogleFonts.inter(fontSize: 12, color: AppTheme.secondaryText(ctx)),
+                      ),
+                    ],
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.my_location_rounded, size: 13, color: AppTheme.mutedText(ctx)),
+                      const SizedBox(width: 5),
+                      Text(
+                        '${offence.latitude.toStringAsFixed(4)}, ${offence.longitude.toStringAsFixed(4)}',
+                        style: GoogleFonts.inter(fontSize: 12, color: AppTheme.secondaryText(ctx)),
+                      ),
+                    ],
                   ),
                 ],
               ),

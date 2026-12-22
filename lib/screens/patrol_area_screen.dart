@@ -13,8 +13,13 @@ import 'inspection_form_screen.dart';
 
 class PatrolAreaScreen extends StatefulWidget {
   final bool embedded;
+  final bool? preferListView;
 
-  const PatrolAreaScreen({super.key, this.embedded = false});
+  const PatrolAreaScreen({
+    super.key,
+    this.embedded = false,
+    this.preferListView,
+  });
 
   @override
   State<PatrolAreaScreen> createState() => _PatrolAreaScreenState();
@@ -29,11 +34,33 @@ class _PatrolAreaScreenState extends State<PatrolAreaScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.preferListView != null) {
+      _showList = widget.preferListView!;
+    }
+    DatabaseHelper.instance.dataRevision.addListener(_onDataChanged);
     _loadAssignedInspections();
   }
 
-  Future<void> _loadAssignedInspections() async {
-    setState(() => _isLoading = true);
+  @override
+  void didUpdateWidget(covariant PatrolAreaScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.preferListView != null && widget.preferListView != oldWidget.preferListView) {
+      setState(() => _showList = widget.preferListView!);
+    }
+  }
+
+  @override
+  void dispose() {
+    DatabaseHelper.instance.dataRevision.removeListener(_onDataChanged);
+    super.dispose();
+  }
+
+  void _onDataChanged() {
+    _loadAssignedInspections(silent: true);
+  }
+
+  Future<void> _loadAssignedInspections({bool silent = false}) async {
+    if (!silent) setState(() => _isLoading = true);
     try {
       final user = Provider.of<UserProvider>(context, listen: false).currentUser;
       final inspections = (user?.id != null && user!.id!.isNotEmpty)
@@ -54,7 +81,6 @@ class _PatrolAreaScreenState extends State<PatrolAreaScreen> {
     if (inspection.id == null) return;
     try {
       await DatabaseHelper.instance.updateInspectionStatus(inspection.id!, 'IN_PROGRESS');
-      await _loadAssignedInspections();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -81,7 +107,7 @@ class _PatrolAreaScreenState extends State<PatrolAreaScreen> {
       MaterialPageRoute(
         builder: (_) => InspectionFormScreen(existingInspection: inspection),
       ),
-    ).then((_) => _loadAssignedInspections());
+    );
   }
 
   void _showInspectionDetails(SanitationInspection inspection) {
@@ -135,13 +161,31 @@ class _PatrolAreaScreenState extends State<PatrolAreaScreen> {
                 ],
               ),
               const SizedBox(height: 12),
-              Row(
+              Wrap(
+                spacing: 14,
+                runSpacing: 6,
                 children: [
-                  Icon(Icons.calendar_today_outlined, size: 13, color: AppTheme.mutedText(ctx)),
-                  const SizedBox(width: 6),
-                  Text(
-                    DateFormat('MMM dd, yyyy • HH:mm').format(inspection.inspectionDateTime),
-                    style: GoogleFonts.inter(fontSize: 12, color: AppTheme.secondaryText(ctx)),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.calendar_today_outlined, size: 13, color: AppTheme.mutedText(ctx)),
+                      const SizedBox(width: 5),
+                      Text(
+                        DateFormat('MMM dd, yyyy • HH:mm').format(inspection.inspectionDateTime),
+                        style: GoogleFonts.inter(fontSize: 12, color: AppTheme.secondaryText(ctx)),
+                      ),
+                    ],
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.my_location_rounded, size: 13, color: AppTheme.mutedText(ctx)),
+                      const SizedBox(width: 5),
+                      Text(
+                        '${inspection.latitude.toStringAsFixed(4)}, ${inspection.longitude.toStringAsFixed(4)}',
+                        style: GoogleFonts.inter(fontSize: 12, color: AppTheme.secondaryText(ctx)),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -158,7 +202,7 @@ class _PatrolAreaScreenState extends State<PatrolAreaScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'NOTES / FINDINGS',
+                        inspection.status == 'COMPLETED' ? 'FINDINGS' : 'ASSIGNMENT BRIEF',
                         style: GoogleFonts.inter(
                           fontSize: 10,
                           fontWeight: FontWeight.w700,
@@ -229,11 +273,6 @@ class _PatrolAreaScreenState extends State<PatrolAreaScreen> {
         title: const Text('Patrol Area'),
         actions: [
           IconButton(
-            tooltip: _showList ? 'Map View' : 'List View',
-            icon: Icon(_showList ? Icons.map_outlined : Icons.list_rounded),
-            onPressed: () => setState(() => _showList = !_showList),
-          ),
-          IconButton(
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh_rounded),
             onPressed: _loadAssignedInspections,
@@ -242,22 +281,54 @@ class _PatrolAreaScreenState extends State<PatrolAreaScreen> {
       ),
       body: Column(
         children: [
-          // Stats bar
+          // Stats + Segmented Map/List Toggle bar
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
             decoration: BoxDecoration(
               color: AppTheme.cardBg(context),
               border: Border(bottom: BorderSide(color: AppTheme.border(context))),
             ),
-            child: Row(
+            child: Column(
               children: [
-                _buildStatPill('Total', _assignedInspections.length, AppTheme.primaryText(context)),
-                const SizedBox(width: 8),
-                _buildStatPill('Planned', planned, AppTheme.warningColor),
-                const SizedBox(width: 8),
-                _buildStatPill('Active', inProgress, AppTheme.infoColor),
-                const SizedBox(width: 8),
-                _buildStatPill('Done', completed, AppTheme.successColor),
+                Row(
+                  children: [
+                    _buildStatPill('Total', _assignedInspections.length, AppTheme.primaryText(context)),
+                    const SizedBox(width: 8),
+                    _buildStatPill('Planned', planned, AppTheme.warningColor),
+                    const SizedBox(width: 8),
+                    _buildStatPill('Active', inProgress, AppTheme.infoColor),
+                    const SizedBox(width: 8),
+                    _buildStatPill('Done', completed, AppTheme.successColor),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: AppTheme.subtleBg(context),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _buildModeTab(
+                          label: 'Map View',
+                          icon: Icons.map_outlined,
+                          selected: !_showList,
+                          onTap: () => setState(() => _showList = false),
+                        ),
+                      ),
+                      Expanded(
+                        child: _buildModeTab(
+                          label: 'List View (${_assignedInspections.length})',
+                          icon: Icons.list_rounded,
+                          selected: _showList,
+                          onTap: () => setState(() => _showList = true),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
@@ -269,6 +340,46 @@ class _PatrolAreaScreenState extends State<PatrolAreaScreen> {
                     : _buildMapView(),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildModeTab({
+    required String label,
+    required IconData icon,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? AppTheme.cardBg(context) : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          boxShadow: selected
+              ? const [BoxShadow(color: Colors.black12, blurRadius: 3, offset: Offset(0, 1))]
+              : null,
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 16,
+              color: selected ? AppTheme.primaryColor : AppTheme.secondaryText(context),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: GoogleFonts.inter(
+                fontSize: 12,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? AppTheme.primaryText(context) : AppTheme.secondaryText(context),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

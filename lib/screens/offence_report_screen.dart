@@ -25,6 +25,7 @@ class _OffenceReportScreenState extends State<OffenceReportScreen> {
   final _idController = TextEditingController();
   final _contactController = TextEditingController();
   final _descController = TextEditingController();
+  final _mapController = MapController();
 
   LatLng _selectedLocation = const LatLng(5.6037, -0.1870);
   bool _locationPinned = false;
@@ -167,10 +168,14 @@ class _OffenceReportScreenState extends State<OffenceReportScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Report Offence')),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => FocusScope.of(context).unfocus(),
+        child: Form(
+          key: _formKey,
+          child: ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.all(16),
           children: [
             // Compact progress bar
             AppCard(
@@ -328,6 +333,7 @@ class _OffenceReportScreenState extends State<OffenceReportScreen> {
                       child: Stack(
                         children: [
                           FlutterMap(
+                            mapController: _mapController,
                             options: MapOptions(
                               initialCenter: _selectedLocation,
                               initialZoom: 14,
@@ -356,6 +362,26 @@ class _OffenceReportScreenState extends State<OffenceReportScreen> {
                                 ],
                               ),
                             ],
+                          ),
+                          Positioned(
+                            top: 10,
+                            right: 10,
+                            child: Material(
+                              color: AppTheme.cardBg(context).withValues(alpha: 0.92),
+                              borderRadius: BorderRadius.circular(8),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () => _mapController.move(_selectedLocation, 14),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(7),
+                                  child: Icon(
+                                    Icons.my_location_rounded,
+                                    size: 18,
+                                    color: AppTheme.primaryText(context),
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
                           Positioned(
                             bottom: 10,
@@ -544,11 +570,13 @@ class _OffenceReportScreenState extends State<OffenceReportScreen> {
           ],
         ),
       ),
+      ),
     );
   }
 
   @override
   void dispose() {
+    _mapController.dispose();
     _nameController.dispose();
     _idController.dispose();
     _contactController.dispose();

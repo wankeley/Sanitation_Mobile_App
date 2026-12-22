@@ -24,6 +24,7 @@ class SupervisorDashboardScreen extends StatefulWidget {
 
 class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
   int _selectedTab = 0;
+  String? _requestedApprovalFilter;
   int _pendingCount = 0;
   int _approvedCount = 0;
   int _courtCount = 0;
@@ -37,12 +38,23 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
   @override
   void initState() {
     super.initState();
+    DatabaseHelper.instance.dataRevision.addListener(_onDataChanged);
     _loadStats();
   }
 
-  Future<void> _loadStats() async {
+  @override
+  void dispose() {
+    DatabaseHelper.instance.dataRevision.removeListener(_onDataChanged);
+    super.dispose();
+  }
+
+  void _onDataChanged() {
+    _loadStats(silent: true);
+  }
+
+  Future<void> _loadStats({bool silent = false}) async {
     if (!mounted) return;
-    setState(() => _isLoading = true);
+    if (!silent) setState(() => _isLoading = true);
     try {
       final user = Provider.of<UserProvider>(context, listen: false).currentUser;
       final userId = user?.id ?? '';
@@ -70,7 +82,7 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
           _isLoading = false;
         });
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) setState(() => _isLoading = false);
     }
   }
@@ -87,14 +99,24 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const NotificationsScreen()),
-    ).then((_) => _loadStats());
+    );
+  }
+
+  void _openApprovalsTab(String filter) {
+    setState(() {
+      _requestedApprovalFilter = filter;
+      _selectedTab = 1;
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final pages = [
       _buildOverviewTab(context),
-      const PendingApprovalsScreen(embedded: true),
+      PendingApprovalsScreen(
+        embedded: true,
+        requestedFilter: _requestedApprovalFilter,
+      ),
       const MapViewScreen(embedded: true),
       const ReportsScreen(embedded: true),
       const ProfileScreen(embedded: true),
@@ -109,8 +131,10 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
         child: NavigationBar(
           selectedIndex: _selectedTab,
           onDestinationSelected: (index) {
-            setState(() => _selectedTab = index);
-            if (index == 0) _loadStats();
+            setState(() {
+              _selectedTab = index;
+              if (index != 1) _requestedApprovalFilter = null;
+            });
           },
           destinations: [
             const NavigationDestination(
@@ -153,9 +177,12 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
   }
 
   Widget _buildOverviewTab(BuildContext context) {
-    final user = Provider.of<UserProvider>(context).currentUser;
+    final userProvider = Provider.of<UserProvider>(context);
+    final settings = Provider.of<SettingsProvider>(context);
+    final user = userProvider.currentUser;
     final firstName = (user?.fullName ?? 'Supervisor').split(' ').first;
-    final isDemo = Provider.of<UserProvider>(context).isDemoMode;
+    final isDemo = userProvider.isDemoMode;
+    final showBadge = settings.notificationsEnabled && _unreadNotificationCount > 0;
 
     return Scaffold(
       appBar: AppBar(
@@ -201,13 +228,19 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
         ),
         actions: [
           IconButton(
-            tooltip: 'Notifications',
+            tooltip: settings.notificationsEnabled
+                ? 'Notifications'
+                : 'Notifications (muted)',
             onPressed: _openNotifications,
             icon: Stack(
               clipBehavior: Clip.none,
               children: [
-                const Icon(Icons.notifications_none_rounded),
-                if (_unreadNotificationCount > 0)
+                Icon(
+                  settings.notificationsEnabled
+                      ? Icons.notifications_none_rounded
+                      : Icons.notifications_off_outlined,
+                ),
+                if (showBadge)
                   Positioned(
                     right: -3,
                     top: -3,
@@ -322,19 +355,21 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
                       value: '$_pendingCount',
                       icon: Icons.pending_actions_rounded,
                       color: AppTheme.warningColor,
-                      onTap: () => setState(() => _selectedTab = 1),
+                      onTap: () => _openApprovalsTab('PENDING'),
                     ),
                     MetricCard(
                       title: 'Approved Cases',
                       value: '$_approvedCount',
                       icon: Icons.check_circle_outline_rounded,
                       color: AppTheme.successColor,
+                      onTap: () => _openApprovalsTab('APPROVED'),
                     ),
                     MetricCard(
                       title: 'Court Referrals',
                       value: '$_courtCount',
                       icon: Icons.gavel_rounded,
                       color: AppTheme.courtColor,
+                      onTap: () => _openApprovalsTab('COURT_REFERRAL'),
                     ),
                     MetricCard(
                       title: 'Active Officers',
@@ -345,7 +380,7 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
                         Navigator.push(
                           context,
                           MaterialPageRoute(builder: (_) => const OfficerManagementScreen()),
-                        ).then((_) => _loadStats());
+                        );
                       },
                     ),
                   ],
@@ -408,7 +443,7 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
                       Navigator.push(
                         context,
                         MaterialPageRoute(builder: (_) => const OfficerManagementScreen()),
-                      ).then((_) => _loadStats());
+                      );
                     },
                   ),
                   _buildControlCard(
@@ -421,7 +456,7 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
                       Navigator.push(
                         context,
                         MaterialPageRoute(builder: (_) => const SupervisorAssignmentScreen()),
-                      ).then((_) => _loadStats());
+                      );
                     },
                   ),
                   _buildControlCard(
@@ -434,7 +469,7 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
                       Navigator.push(
                         context,
                         MaterialPageRoute(builder: (_) => const AllCasesScreen()),
-                      ).then((_) => _loadStats());
+                      );
                     },
                   ),
                   _buildControlCard(
@@ -448,7 +483,7 @@ class _SupervisorDashboardScreenState extends State<SupervisorDashboardScreen> {
                 ],
               ),
 
-              if (_recentNotifications.isNotEmpty) ...[
+              if (settings.notificationsEnabled && _recentNotifications.isNotEmpty) ...[
                 const SizedBox(height: 22),
                 SectionHeader(
                   title: 'Activity Feed',

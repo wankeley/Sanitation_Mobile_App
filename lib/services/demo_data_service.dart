@@ -29,6 +29,12 @@ class DemoDataService {
     reset();
   }
 
+  /// Checks whether the email belongs to one of the built-in demo accounts.
+  bool isDemoEmail(String email) {
+    final normalized = email.trim().toLowerCase();
+    return normalized == demoOfficerEmail || normalized == demoSupervisorEmail;
+  }
+
   /// Checks whether the supplied credentials match a built-in demo account.
   User? authenticateDemoCredentials(String email, String password) {
     final normalizedEmail = email.trim().toLowerCase();

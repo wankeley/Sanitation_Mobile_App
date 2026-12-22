@@ -15,8 +15,21 @@ class DatabaseHelper {
   bool _isDemoMode = false;
   bool get isDemoMode => _isDemoMode;
 
+  /// Increments whenever data changes so embedded tabs & badges stay in sync automatically.
+  final ValueNotifier<int> dataRevision = ValueNotifier<int>(0);
+
+  void _notifyDataChanged() {
+    dataRevision.value++;
+  }
+
   void setDemoMode(bool enabled) {
     _isDemoMode = enabled;
+  }
+
+  /// Resets demo data back to its initial seeded state and notifies listeners.
+  void resetDemoData() {
+    _demo.reset();
+    _notifyDataChanged();
   }
 
   DemoDataService get _demo => DemoDataService.instance;
@@ -28,18 +41,27 @@ class DatabaseHelper {
   /// Immediately enters Demo Mode for the requested role (Officer or Supervisor).
   Future<User> loginAsDemo(UserRole role) async {
     _isDemoMode = true;
-    return _demo.getDemoUser(role);
+    final user = _demo.getDemoUser(role);
+    _notifyDataChanged();
+    return user;
   }
 
   /// Sign in user with Supabase Auth and retrieve profile.
-  /// Built-in demo credentials seamlessly activate Demo Mode if Supabase is unavailable or unseeded.
+  /// Built-in demo credentials activate Demo Mode cleanly.
   Future<User?> login(String email, String password) async {
     final trimmedEmail = email.trim();
     final demoMatch = _demo.authenticateDemoCredentials(trimmedEmail, password);
 
     if (demoMatch != null) {
       _isDemoMode = true;
+      _notifyDataChanged();
       return demoMatch;
+    }
+
+    if (_demo.isDemoEmail(trimmedEmail)) {
+      throw Exception(
+        'Incorrect password for demo account. Use "${DemoDataService.demoOfficerPassword}".',
+      );
     }
 
     _isDemoMode = false;
@@ -115,6 +137,7 @@ class DatabaseHelper {
       );
 
       await _upsertProfile(newUser);
+      _notifyDataChanged();
       return newUser;
     } on AuthException catch (e) {
       throw Exception(e.message);
@@ -125,10 +148,11 @@ class DatabaseHelper {
   }
 
   /// Creates a new user. In Demo Mode, adds directly to the in-memory directory.
-  /// In live mode, inserts a profile record without replacing the active supervisor session.
   Future<User> createUser(User user) async {
     if (_isDemoMode) {
-      return _demo.createUser(user);
+      final created = _demo.createUser(user);
+      _notifyDataChanged();
+      return created;
     }
     try {
       if (user.password != null && user.password!.isNotEmpty) {
@@ -146,6 +170,7 @@ class DatabaseHelper {
         return created;
       } else {
         await supabase.from('profiles').upsert(user.toSupabaseMap());
+        _notifyDataChanged();
         return user;
       }
     } catch (e) {
@@ -274,6 +299,7 @@ class DatabaseHelper {
     }
     if (_isDemoMode) {
       _demo.updateUser(user);
+      _notifyDataChanged();
       return;
     }
     try {
@@ -281,6 +307,7 @@ class DatabaseHelper {
           .from('profiles')
           .update(user.toSupabaseMap())
           .eq('id', user.id!);
+      _notifyDataChanged();
     } catch (e) {
       debugPrint('updateUser Error: $e');
       rethrow;
@@ -290,10 +317,12 @@ class DatabaseHelper {
   Future<void> deleteUser(String id) async {
     if (_isDemoMode) {
       _demo.deleteUser(id);
+      _notifyDataChanged();
       return;
     }
     try {
       await supabase.from('profiles').delete().eq('id', id);
+      _notifyDataChanged();
     } catch (e) {
       debugPrint('deleteUser Error: $e');
       rethrow;
@@ -407,6 +436,7 @@ class DatabaseHelper {
   Future<void> assignInspection(String inspectionId, String officerId) async {
     if (_isDemoMode) {
       _demo.assignInspection(inspectionId, officerId);
+      _notifyDataChanged();
       return;
     }
     try {
@@ -414,6 +444,7 @@ class DatabaseHelper {
         'inspector_id': officerId,
         'status': 'PLANNED',
       }).eq('id', inspectionId);
+      _notifyDataChanged();
     } catch (e) {
       debugPrint('assignInspection Error: $e');
       rethrow;
@@ -446,7 +477,9 @@ class DatabaseHelper {
 
   Future<SanitationInspection> insertInspection(SanitationInspection inspection) async {
     if (_isDemoMode) {
-      return _demo.insertInspection(inspection);
+      final created = _demo.insertInspection(inspection);
+      _notifyDataChanged();
+      return created;
     }
     try {
       final inserted = await supabase
@@ -454,6 +487,7 @@ class DatabaseHelper {
           .insert(inspection.toSupabaseMap())
           .select()
           .single();
+      _notifyDataChanged();
       return SanitationInspection.fromMap(inserted);
     } catch (e) {
       debugPrint('insertInspection Error: $e');
@@ -467,6 +501,7 @@ class DatabaseHelper {
     }
     if (_isDemoMode) {
       _demo.updateInspection(inspection);
+      _notifyDataChanged();
       return;
     }
     try {
@@ -474,6 +509,7 @@ class DatabaseHelper {
           .from('inspections')
           .update(inspection.toSupabaseMap())
           .eq('id', inspection.id!);
+      _notifyDataChanged();
     } catch (e) {
       debugPrint('updateInspection Error: $e');
       rethrow;
@@ -483,6 +519,7 @@ class DatabaseHelper {
   Future<void> updateInspectionStatus(String inspectionId, String status) async {
     if (_isDemoMode) {
       _demo.updateInspectionStatus(inspectionId, status);
+      _notifyDataChanged();
       return;
     }
     try {
@@ -490,6 +527,7 @@ class DatabaseHelper {
           .from('inspections')
           .update({'status': status})
           .eq('id', inspectionId);
+      _notifyDataChanged();
     } catch (e) {
       debugPrint('updateInspectionStatus Error: $e');
       rethrow;
@@ -608,7 +646,9 @@ class DatabaseHelper {
 
   Future<Offence> insertOffence(Offence offence) async {
     if (_isDemoMode) {
-      return _demo.insertOffence(offence);
+      final created = _demo.insertOffence(offence);
+      _notifyDataChanged();
+      return created;
     }
     try {
       final inserted = await supabase
@@ -616,6 +656,7 @@ class DatabaseHelper {
           .insert(offence.toSupabaseMap())
           .select()
           .single();
+      _notifyDataChanged();
       return Offence.fromMap(inserted);
     } catch (e) {
       debugPrint('insertOffence Error: $e');
@@ -626,6 +667,7 @@ class DatabaseHelper {
   Future<void> updateOffenceStatus(String caseId, String status) async {
     if (_isDemoMode) {
       _demo.updateOffenceStatus(caseId, status);
+      _notifyDataChanged();
       return;
     }
     try {
@@ -633,6 +675,7 @@ class DatabaseHelper {
           .from('offences')
           .update({'status': status})
           .eq('id', caseId);
+      _notifyDataChanged();
     } catch (e) {
       debugPrint('updateOffenceStatus Error: $e');
       rethrow;
@@ -644,10 +687,12 @@ class DatabaseHelper {
   Future<void> insertNotification(AppNotification notification) async {
     if (_isDemoMode) {
       _demo.insertNotification(notification);
+      _notifyDataChanged();
       return;
     }
     try {
       await supabase.from('notifications').insert(notification.toSupabaseMap());
+      _notifyDataChanged();
     } catch (e) {
       debugPrint('insertNotification Error: $e');
     }
@@ -704,6 +749,7 @@ class DatabaseHelper {
   Future<void> markNotificationAsRead(String notificationId) async {
     if (_isDemoMode) {
       _demo.markNotificationAsRead(notificationId);
+      _notifyDataChanged();
       return;
     }
     try {
@@ -711,6 +757,7 @@ class DatabaseHelper {
           .from('notifications')
           .update({'is_read': true})
           .eq('id', notificationId);
+      _notifyDataChanged();
     } catch (e) {
       debugPrint('markNotificationAsRead Error: $e');
     }
@@ -719,6 +766,7 @@ class DatabaseHelper {
   Future<void> markAllNotificationsAsRead(String? userId) async {
     if (_isDemoMode) {
       _demo.markAllNotificationsAsRead(userId);
+      _notifyDataChanged();
       return;
     }
     try {
@@ -728,6 +776,7 @@ class DatabaseHelper {
             .update({'is_read': true})
             .or('for_user_id.eq.$userId,for_user_id.is.null')
             .eq('is_read', false);
+        _notifyDataChanged();
       }
     } catch (e) {
       debugPrint('markAllNotificationsAsRead Error: $e');
@@ -758,6 +807,7 @@ class DatabaseHelper {
   }) async {
     if (_isDemoMode) {
       _demo.notifyAllSupervisors(title, message, type, relatedId: relatedId);
+      _notifyDataChanged();
       return;
     }
     try {
@@ -787,7 +837,9 @@ class DatabaseHelper {
 
   Future<Issue> insertIssue(Issue issue) async {
     if (_isDemoMode) {
-      return _demo.insertIssue(issue);
+      final created = _demo.insertIssue(issue);
+      _notifyDataChanged();
+      return created;
     }
     try {
       final inserted = await supabase
@@ -795,6 +847,7 @@ class DatabaseHelper {
           .insert(issue.toSupabaseMap())
           .select()
           .single();
+      _notifyDataChanged();
       return Issue.fromMap(inserted);
     } catch (e) {
       debugPrint('insertIssue Error: $e');

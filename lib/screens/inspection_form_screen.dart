@@ -26,8 +26,10 @@ class _InspectionFormScreenState extends State<InspectionFormScreen> {
   final _premisesController = TextEditingController();
   final _addressController = TextEditingController();
   final _findingsController = TextEditingController();
+  final _mapController = MapController();
 
   LatLng _selectedLocation = const LatLng(5.6037, -0.1870);
+  String? _assignmentBrief;
   final List<File> _newImageFiles = [];
   List<String> _existingPhotoPaths = [];
   bool _isSubmitting = false;
@@ -41,7 +43,14 @@ class _InspectionFormScreenState extends State<InspectionFormScreen> {
     if (existing != null) {
       _premisesController.text = existing.premisesName;
       _addressController.text = existing.address;
-      _findingsController.text = existing.findings;
+      if (existing.status == 'PLANNED') {
+        // Keep supervisor's assignment notes separate from officer's field findings.
+        if (existing.findings.trim().isNotEmpty) {
+          _assignmentBrief = existing.findings.trim();
+        }
+      } else {
+        _findingsController.text = existing.findings;
+      }
       if (existing.latitude != 0.0 || existing.longitude != 0.0) {
         _selectedLocation = LatLng(existing.latitude, existing.longitude);
       }
@@ -209,12 +218,60 @@ class _InspectionFormScreenState extends State<InspectionFormScreen> {
       appBar: AppBar(
         title: Text(_isEditing ? 'Complete Inspection' : 'New Inspection'),
       ),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            AppCard(
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => FocusScope.of(context).unfocus(),
+        child: Form(
+          key: _formKey,
+          child: ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: const EdgeInsets.all(16),
+            children: [
+              if (_assignmentBrief != null) ...[
+                Container(
+                  margin: const EdgeInsets.only(bottom: 16),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppTheme.infoColor.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppTheme.infoColor.withValues(alpha: 0.25)),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(Icons.info_outline_rounded,
+                          size: 20, color: AppTheme.infoColor),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'ASSIGNMENT INSTRUCTIONS',
+                              style: GoogleFonts.inter(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.6,
+                                color: AppTheme.infoColor,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              _assignmentBrief!,
+                              style: GoogleFonts.inter(
+                                fontSize: 13,
+                                color: AppTheme.primaryText(context),
+                                height: 1.4,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              AppCard(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -270,6 +327,7 @@ class _InspectionFormScreenState extends State<InspectionFormScreen> {
                       child: Stack(
                         children: [
                           FlutterMap(
+                            mapController: _mapController,
                             options: MapOptions(
                               initialCenter: _selectedLocation,
                               initialZoom: 14,
@@ -295,6 +353,26 @@ class _InspectionFormScreenState extends State<InspectionFormScreen> {
                                 ],
                               ),
                             ],
+                          ),
+                          Positioned(
+                            top: 10,
+                            right: 10,
+                            child: Material(
+                              color: AppTheme.cardBg(context).withValues(alpha: 0.92),
+                              borderRadius: BorderRadius.circular(8),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () => _mapController.move(_selectedLocation, 14),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(7),
+                                  child: Icon(
+                                    Icons.my_location_rounded,
+                                    size: 18,
+                                    color: AppTheme.primaryText(context),
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
                           Positioned(
                             bottom: 10,
@@ -491,6 +569,7 @@ class _InspectionFormScreenState extends State<InspectionFormScreen> {
           ],
         ),
       ),
+      ),
     );
   }
 
@@ -549,6 +628,7 @@ class _InspectionFormScreenState extends State<InspectionFormScreen> {
 
   @override
   void dispose() {
+    _mapController.dispose();
     _premisesController.dispose();
     _addressController.dispose();
     _findingsController.dispose();

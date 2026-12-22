@@ -222,6 +222,7 @@ class _AllCasesScreenState extends State<AllCasesScreen> {
                 children: [
                   TextField(
                     controller: _searchController,
+                    onTapOutside: (_) => FocusScope.of(context).unfocus(),
                     onChanged: (v) => setState(() => _searchQuery = v.trim()),
                     decoration: InputDecoration(
                       hintText: 'Search by name, ID, or description...',

@@ -7,11 +7,17 @@ import '../models/offence_model.dart';
 import '../services/database_helper.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
+import 'send_sms_screen.dart';
 
 class PendingApprovalsScreen extends StatefulWidget {
   final bool embedded;
+  final String? requestedFilter;
 
-  const PendingApprovalsScreen({super.key, this.embedded = false});
+  const PendingApprovalsScreen({
+    super.key,
+    this.embedded = false,
+    this.requestedFilter,
+  });
 
   @override
   State<PendingApprovalsScreen> createState() => _PendingApprovalsScreenState();
@@ -19,22 +25,53 @@ class PendingApprovalsScreen extends StatefulWidget {
 
 class _PendingApprovalsScreenState extends State<PendingApprovalsScreen> {
   List<Offence> _cases = [];
+  Map<String, String> _userNamesById = {};
   bool _isLoading = true;
   String _filterStatus = 'PENDING';
 
   @override
   void initState() {
     super.initState();
+    if (widget.requestedFilter != null) {
+      _filterStatus = widget.requestedFilter!;
+    }
+    DatabaseHelper.instance.dataRevision.addListener(_onDataChanged);
     _loadCases();
   }
 
-  Future<void> _loadCases() async {
-    setState(() => _isLoading = true);
+  @override
+  void didUpdateWidget(covariant PendingApprovalsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.requestedFilter != null &&
+        widget.requestedFilter != oldWidget.requestedFilter) {
+      setState(() => _filterStatus = widget.requestedFilter!);
+    }
+  }
+
+  @override
+  void dispose() {
+    DatabaseHelper.instance.dataRevision.removeListener(_onDataChanged);
+    super.dispose();
+  }
+
+  void _onDataChanged() {
+    _loadCases(silent: true);
+  }
+
+  Future<void> _loadCases({bool silent = false}) async {
+    if (!silent) setState(() => _isLoading = true);
     try {
       final cases = await DatabaseHelper.instance.getAllOffences();
+      final users = await DatabaseHelper.instance.getAllUsers();
+      final nameMap = <String, String>{};
+      for (final u in users) {
+        if (u.id != null) nameMap[u.id!] = u.fullName;
+      }
+
       if (mounted) {
         setState(() {
           _cases = cases;
+          _userNamesById = nameMap;
           _isLoading = false;
         });
       }
@@ -84,8 +121,6 @@ class _PendingApprovalsScreenState extends State<PendingApprovalsScreen> {
         );
       }
 
-      await _loadCases();
-
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -112,6 +147,8 @@ class _PendingApprovalsScreenState extends State<PendingApprovalsScreen> {
     final hasPhoto = offence.photoPath != null &&
         offence.photoPath!.isNotEmpty &&
         File(offence.photoPath!).existsSync();
+    final reporterName =
+        offence.reportedBy != null ? _userNamesById[offence.reportedBy!] : null;
 
     showModalBottomSheet(
       context: context,
@@ -147,20 +184,131 @@ class _PendingApprovalsScreenState extends State<PendingApprovalsScreen> {
                 const SizedBox(height: 14),
               ],
               Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    child: Text(
-                      offence.violatorName,
-                      style: GoogleFonts.inter(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.primaryText(ctx),
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          offence.violatorName,
+                          style: GoogleFonts.inter(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.primaryText(ctx),
+                          ),
+                        ),
+                        if (offence.violatorId != null && offence.violatorId!.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              'ID / License: ${offence.violatorId}',
+                              style: GoogleFonts.inter(
+                                fontSize: 12,
+                                color: AppTheme.secondaryText(ctx),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                   StatusBadge(status: offence.status),
                 ],
               ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 14,
+                runSpacing: 6,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.calendar_today_outlined,
+                          size: 13, color: AppTheme.mutedText(ctx)),
+                      const SizedBox(width: 5),
+                      Text(
+                        DateFormat('MMM dd, yyyy • HH:mm').format(offence.incidentDateTime),
+                        style: GoogleFonts.inter(
+                          fontSize: 12,
+                          color: AppTheme.secondaryText(ctx),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.my_location_rounded,
+                          size: 13, color: AppTheme.mutedText(ctx)),
+                      const SizedBox(width: 5),
+                      Text(
+                        '${offence.latitude.toStringAsFixed(4)}, ${offence.longitude.toStringAsFixed(4)}',
+                        style: GoogleFonts.inter(
+                          fontSize: 12,
+                          color: AppTheme.secondaryText(ctx),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (reporterName != null && reporterName.isNotEmpty)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.shield_outlined,
+                            size: 13, color: AppTheme.mutedText(ctx)),
+                        const SizedBox(width: 5),
+                        Text(
+                          'Reported by $reporterName',
+                          style: GoogleFonts.inter(
+                            fontSize: 12,
+                            color: AppTheme.secondaryText(ctx),
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+              if (offence.contactInfo != null && offence.contactInfo!.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Icon(Icons.phone_outlined, size: 14, color: AppTheme.mutedText(ctx)),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        offence.contactInfo!,
+                        style: GoogleFonts.inter(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.primaryText(ctx),
+                        ),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => SendSMSScreen(
+                              recipientName: offence.violatorName,
+                              recipientPhone: offence.contactInfo!,
+                              caseDescription: offence.description,
+                            ),
+                          ),
+                        );
+                      },
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(Icons.sms_outlined, size: 15),
+                      label: const Text('SMS Notice', style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 12),
               Container(
                 width: double.infinity,
@@ -169,13 +317,28 @@ class _PendingApprovalsScreenState extends State<PendingApprovalsScreen> {
                   color: AppTheme.subtleBg(ctx),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: Text(
-                  offence.description,
-                  style: GoogleFonts.inter(
-                    fontSize: 13.5,
-                    color: AppTheme.primaryText(ctx),
-                    height: 1.45,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'INCIDENT DESCRIPTION',
+                      style: GoogleFonts.inter(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.6,
+                        color: AppTheme.mutedText(ctx),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      offence.description,
+                      style: GoogleFonts.inter(
+                        fontSize: 13.5,
+                        color: AppTheme.primaryText(ctx),
+                        height: 1.45,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 18),
@@ -314,6 +477,9 @@ class _PendingApprovalsScreenState extends State<PendingApprovalsScreen> {
                           itemCount: filtered.length,
                           itemBuilder: (context, index) {
                             final offence = filtered[index];
+                            final reporter = offence.reportedBy != null
+                                ? _userNamesById[offence.reportedBy!]
+                                : null;
                             return AppCard(
                               margin: const EdgeInsets.only(bottom: 12),
                               onTap: () => _showReviewSheet(offence),
@@ -353,14 +519,31 @@ class _PendingApprovalsScreenState extends State<PendingApprovalsScreen> {
                                           size: 12.5, color: AppTheme.mutedText(context)),
                                       const SizedBox(width: 5),
                                       Text(
-                                        DateFormat('MMM dd, yyyy • HH:mm')
+                                        DateFormat('MMM dd, yyyy')
                                             .format(offence.incidentDateTime),
                                         style: GoogleFonts.inter(
                                           fontSize: 11.5,
                                           color: AppTheme.mutedText(context),
                                         ),
                                       ),
-                                      const Spacer(),
+                                      if (reporter != null && reporter.isNotEmpty) ...[
+                                        const SizedBox(width: 10),
+                                        Icon(Icons.shield_outlined,
+                                            size: 12.5, color: AppTheme.mutedText(context)),
+                                        const SizedBox(width: 4),
+                                        Expanded(
+                                          child: Text(
+                                            reporter,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: GoogleFonts.inter(
+                                              fontSize: 11.5,
+                                              color: AppTheme.mutedText(context),
+                                            ),
+                                          ),
+                                        ),
+                                      ] else
+                                        const Spacer(),
                                       if (offence.status == 'PENDING')
                                         Text(
                                           'Review',
